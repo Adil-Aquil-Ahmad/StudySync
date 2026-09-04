@@ -54,7 +54,6 @@ python -m venv .venv
 cp .env.example .env
 # edit .env: set JWT_SECRET_KEY to a random value, and either ANTHROPIC_API_KEY or GEMINI_API_KEY
 ./.venv/Scripts/python -m alembic upgrade head
-./.venv/Scripts/python -m scripts.seed_data       # sample subjects/topics/quizzes for local dev
 ./.venv/Scripts/python -m uvicorn app.main:app --reload
 ```
 
@@ -79,6 +78,8 @@ docker compose up --build
 
 Brings up Postgres, backend, and frontend together (requires `backend/.env` and `frontend/.env` to already exist, per the steps above).
 
+A fresh account has no subjects/topics until the student imports one — see "Importing a syllabus" below.
+
 ## Configuring the AI Mentor
 
 `LLMService` (`backend/app/services/llm_service.py`) is a provider-agnostic interface. `get_llm_service()` picks a provider based on which API key is set in `backend/.env`:
@@ -86,6 +87,10 @@ Brings up Postgres, backend, and frontend together (requires `backend/.env` and 
 - `GEMINI_API_KEY` set → uses `GeminiProvider` (model from `LLM_MODEL`, default `gemini-3.6-flash`)
 - otherwise, `ANTHROPIC_API_KEY` set → uses `AnthropicProvider`
 - neither set → the mentor chat endpoint returns a clean `503` explaining what's missing, instead of crashing
+
+## Importing a syllabus
+
+Subjects and topics aren't seeded — a student adds them via **Import Syllabus** on the Syllabus page: upload a syllabus PDF or image, the same LLM provider reads it directly (no OCR step) and clusters the content into modules/topics, then the student reviews and edits the extracted structure before it's saved.
 
 ## Running tests
 
@@ -111,16 +116,18 @@ backend/
     core/        config, database, security (JWT, Argon2)
     models/      SQLAlchemy models
     schemas/     Pydantic request/response schemas
-    api/routes/  auth, students, syllabus, goals, quizzes, analytics, mentor
-    services/    analytics_service, context_builder, llm_service
+    api/routes/  auth, students, syllabus, syllabus_import, goals, quizzes,
+                 analytics, mentor, activity
+    services/    analytics_service, activity_service, context_builder,
+                 llm_service, syllabus_import_service
   alembic/       migrations
   tests/         pytest suite
-  scripts/       seed_data.py
 frontend/
   src/
     api/         typed API clients (one per resource)
-    pages/       route-level components
-    components/  shared components (ProtectedRoute, etc.)
+    pages/       route-level components (Landing, Dashboard, Syllabus, Quiz, etc.)
+    components/  shared components (AppShell, Sidebar, Topbar, SyllabusImportPanel, etc.)
     hooks/       auth token helpers
+    utils/       formatting helpers
 docker-compose.yml
 ```

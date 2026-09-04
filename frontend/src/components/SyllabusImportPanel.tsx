@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import { Upload, X, Trash2, Loader2 } from "lucide-react";
+import { Upload, X, Trash2, Loader2, RotateCw } from "lucide-react";
 import {
   previewSyllabusImport,
   confirmSyllabusImport,
@@ -17,6 +17,7 @@ export default function SyllabusImportPanel({ onClose }: SyllabusImportPanelProp
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [extracted, setExtracted] = useState<ExtractedSyllabus | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const previewMutation = useMutation({
     mutationFn: previewSyllabusImport,
@@ -89,7 +90,10 @@ export default function SyllabusImportPanel({ onClose }: SyllabusImportPanelProp
               className="mt-3 text-sm"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) previewMutation.mutate(file);
+                if (file) {
+                  setSelectedFile(file);
+                  previewMutation.mutate(file);
+                }
               }}
             />
             {previewMutation.isPending && (
@@ -102,7 +106,19 @@ export default function SyllabusImportPanel({ onClose }: SyllabusImportPanelProp
         )}
 
         {errorMessage && (
-          <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{errorMessage}</p>
+          <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p>{errorMessage}</p>
+            {selectedFile && (
+              <button
+                onClick={() => previewMutation.mutate(selectedFile)}
+                disabled={previewMutation.isPending}
+                className="mt-2 flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-red-700 shadow-sm hover:bg-red-100 disabled:opacity-50"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                {previewMutation.isPending ? "Retrying..." : "Retry"}
+              </button>
+            )}
+          </div>
         )}
 
         {extracted && (

@@ -105,11 +105,29 @@ class GeminiProvider(LLMService):
             )
         return self._client
 
+    def _generate_content_with_retry(self, **kwargs):
+        import time
+
+        from google.genai import errors
+
+        client = self._require_client()
+        attempts = 3
+        delay_seconds = 2
+
+        for attempt in range(1, attempts + 1):
+            try:
+                return client.models.generate_content(**kwargs)
+            except errors.ServerError:
+                # Gemini's free/shared model tier occasionally returns transient 5xx
+                # ("high demand") errors - retry a couple of times before giving up.
+                if attempt == attempts:
+                    raise
+                time.sleep(delay_seconds * attempt)
+
     def generate(self, prompt: str, context: str) -> str:
         from google.genai import types
 
-        client = self._require_client()
-        response = client.models.generate_content(
+        response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=prompt,
             config=types.GenerateContentConfig(system_instruction=context),
@@ -119,7 +137,6 @@ class GeminiProvider(LLMService):
     def chat(self, messages: list[dict[str, str]], context: str) -> str:
         from google.genai import types
 
-        client = self._require_client()
         contents = [
             types.Content(
                 role=("model" if m["role"] == "assistant" else "user"),
@@ -127,7 +144,7 @@ class GeminiProvider(LLMService):
             )
             for m in messages
         ]
-        response = client.models.generate_content(
+        response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=contents,
             config=types.GenerateContentConfig(system_instruction=context),
@@ -140,8 +157,7 @@ class GeminiProvider(LLMService):
     def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
         from google.genai import types
 
-        client = self._require_client()
-        response = client.models.generate_content(
+        response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=[types.Part.from_bytes(data=file_bytes, mime_type=mime_type), prompt],
         )
