@@ -19,6 +19,9 @@ class FakeLLMService(LLMService):
     def evaluate_answer(self, question: str, student_answer: str) -> dict:
         raise NotImplementedError
 
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        raise NotImplementedError
+
 
 class FailingLLMService(LLMService):
     def generate(self, prompt: str, context: str) -> str:
@@ -28,6 +31,9 @@ class FailingLLMService(LLMService):
         raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
 
     def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        raise NotImplementedError
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
         raise NotImplementedError
 
 

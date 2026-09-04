@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
+import { GraduationCap } from "lucide-react";
 import { signup } from "../api/auth";
 import { storeTokens } from "../hooks/useAuth";
 
@@ -30,24 +31,30 @@ export default function Signup() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-indigo-50/40 via-white to-white py-8">
       <form
-        className="w-full max-w-sm space-y-3 rounded-lg bg-white p-8 shadow"
+        className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-100 bg-white p-8 shadow-xl"
         onSubmit={(e) => {
           e.preventDefault();
           mutation.mutate(form);
         }}
       >
-        <h1 className="text-xl font-semibold">Create account</h1>
+        <div className="mb-2 flex items-center justify-center gap-2">
+          <GraduationCap className="h-7 w-7 text-indigo-600" />
+          <span className="text-lg font-bold text-slate-900">
+            Mentor<span className="text-indigo-600">AI</span>
+          </span>
+        </div>
+        <h1 className="text-center text-xl font-semibold text-slate-900">Create account</h1>
         <input
-          className="w-full rounded border px-3 py-2"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Name"
           value={form.name}
           onChange={update("name")}
           required
         />
         <input
-          className="w-full rounded border px-3 py-2"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="email"
           placeholder="Email"
           value={form.email}
@@ -55,7 +62,7 @@ export default function Signup() {
           required
         />
         <input
-          className="w-full rounded border px-3 py-2"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="password"
           placeholder="Password (min 8 chars)"
           value={form.password}
@@ -64,7 +71,7 @@ export default function Signup() {
           required
         />
         <input
-          className="w-full rounded border px-3 py-2"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Course (e.g. B.Tech CSE)"
           value={form.course}
           onChange={update("course")}
@@ -72,7 +79,7 @@ export default function Signup() {
         />
         <div className="flex gap-2">
           <input
-            className="w-1/2 rounded border px-3 py-2"
+            className="w-1/2 rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
             type="number"
             min={1}
             placeholder="Year"
@@ -81,7 +88,7 @@ export default function Signup() {
             required
           />
           <input
-            className="w-1/2 rounded border px-3 py-2"
+            className="w-1/2 rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
             type="number"
             min={1}
             placeholder="Semester"
@@ -91,7 +98,7 @@ export default function Signup() {
           />
         </div>
         <input
-          className="w-full rounded border px-3 py-2"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Academic Year (e.g. 2026-27)"
           value={form.academic_year}
           onChange={update("academic_year")}
@@ -99,15 +106,15 @@ export default function Signup() {
         />
         {mutation.isError && <p className="text-sm text-red-600">Signup failed. Try a different email.</p>}
         <button
-          className="w-full rounded bg-slate-900 py-2 text-white disabled:opacity-50"
+          className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           type="submit"
           disabled={mutation.isPending}
         >
           {mutation.isPending ? "Creating..." : "Sign up"}
         </button>
-        <p className="text-sm text-slate-600">
+        <p className="text-center text-sm text-slate-600">
           Already have an account?{" "}
-          <Link className="underline" to="/login">
+          <Link className="font-medium text-indigo-600 hover:underline" to="/login">
             Log in
           </Link>
         </p>

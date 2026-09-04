@@ -13,6 +13,10 @@ class LLMService(ABC):
     def evaluate_answer(self, question: str, student_answer: str) -> dict:
         """Reserved for Phase 2 LLM-assisted short-answer grading. Not called in Phase 1."""
 
+    @abstractmethod
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        """Send a PDF/image directly to the model's native document/vision understanding."""
+
 
 class AnthropicProvider(LLMService):
     def __init__(self) -> None:
@@ -54,6 +58,33 @@ class AnthropicProvider(LLMService):
 
     def evaluate_answer(self, question: str, student_answer: str) -> dict:
         raise NotImplementedError("Reserved for Phase 2")
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        import base64
+
+        client = self._require_client()
+        block_type = "document" if mime_type == "application/pdf" else "image"
+        response = client.messages.create(
+            model=self._settings.llm_model,
+            max_tokens=4096,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": block_type,
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime_type,
+                                "data": base64.b64encode(file_bytes).decode("utf-8"),
+                            },
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        )
+        return response.content[0].text
 
 
 class GeminiProvider(LLMService):
@@ -105,6 +136,16 @@ class GeminiProvider(LLMService):
 
     def evaluate_answer(self, question: str, student_answer: str) -> dict:
         raise NotImplementedError("Reserved for Phase 2")
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        from google.genai import types
+
+        client = self._require_client()
+        response = client.models.generate_content(
+            model=self._settings.llm_model,
+            contents=[types.Part.from_bytes(data=file_bytes, mime_type=mime_type), prompt],
+        )
+        return response.text
 
 
 @lru_cache

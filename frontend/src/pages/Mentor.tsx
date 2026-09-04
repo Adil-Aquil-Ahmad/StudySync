@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import ReactMarkdown from "react-markdown";
+import { MessageCircle } from "lucide-react";
 import { getMyConversation, sendMentorMessage } from "../api/mentor";
 
 export default function Mentor() {
@@ -36,13 +37,16 @@ export default function Mentor() {
     },
   });
 
-  if (isLoading) return <div className="p-8">Loading mentor chat...</div>;
+  if (isLoading) return <div className="p-8 text-slate-500">Loading mentor chat...</div>;
 
   return (
     <div className="mx-auto flex h-[calc(100vh-2rem)] max-w-2xl flex-col p-8">
-      <h1 className="mb-4 text-2xl font-semibold">AI Mentor</h1>
+      <div className="mb-4 flex items-center gap-2">
+        <MessageCircle className="h-6 w-6 text-indigo-600" />
+        <h1 className="text-2xl font-bold text-slate-900">AI Mentor</h1>
+      </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto rounded-lg border bg-white p-4">
+      <div className="flex-1 space-y-3 overflow-y-auto rounded-2xl border border-slate-100 bg-white p-4">
         {(!data || data.messages.length === 0) && (
           <p className="text-sm text-slate-500">
             Ask me anything about your syllabus, or about a topic you're struggling with.
@@ -51,8 +55,8 @@ export default function Mentor() {
         {data?.messages.map((m) => (
           <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             <div
-              className={`max-w-[80%] rounded-lg px-3 py-2 text-sm ${
-                m.role === "user" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-900"
+              className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${
+                m.role === "user" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-900"
               }`}
             >
               {m.role === "assistant" ? (
@@ -81,14 +85,14 @@ export default function Mentor() {
         <input
           id="mentor-input"
           name="mentor-input"
-          className="flex-1 rounded border px-3 py-2 text-sm"
+          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Ask the mentor..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
         <button
           type="submit"
-          className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           disabled={mutation.isPending || !input.trim()}
         >
           {mutation.isPending ? "Sending..." : "Send"}

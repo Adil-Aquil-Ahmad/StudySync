@@ -8,6 +8,7 @@ export interface Topic {
   title: string;
   order: number;
   description: string | null;
+  module: string | null;
   status: TopicStatus;
 }
 

@@ -59,6 +59,7 @@ def get_my_syllabus(
                     title=topic.title,
                     order=topic.order,
                     description=topic.description,
+                    module=topic.module,
                     status=topic_status,
                 )
             )
@@ -99,5 +100,10 @@ def update_topic_progress(
     db.refresh(progress)
 
     return TopicPublic(
-        id=topic.id, title=topic.title, order=topic.order, description=topic.description, status=progress.status
+        id=topic.id,
+        title=topic.title,
+        order=topic.order,
+        description=topic.description,
+        module=topic.module,
+        status=progress.status,
     )

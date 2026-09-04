@@ -1,113 +1,285 @@
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  FileText,
+  BarChart3,
+  MessageCircle,
+  CheckSquare,
+  AlertTriangle,
+  BookOpen,
+  Clock,
+  CheckCircle2,
+  Circle,
+  ArrowRight,
+  Target,
+} from "lucide-react";
 import { getMe } from "../api/students";
-import { getMySyllabus } from "../api/syllabus";
+import { getMySyllabus, updateTopicProgress, type TopicStatus } from "../api/syllabus";
 import { getMyAnalytics } from "../api/analytics";
 import { listMyAttempts } from "../api/quiz";
+import { getMyActivity, type ActivityType } from "../api/activity";
+import DonutProgress from "../components/DonutProgress";
+import { formatFriendlyDate, formatRelativeTime, getGreeting } from "../utils/time";
+
+const ACTIVITY_ICON: Record<ActivityType, typeof FileText> = {
+  quiz_completed: FileText,
+  topic_completed: CheckCircle2,
+  mentor_question: MessageCircle,
+  goal_updated: Target,
+};
+
+const SUBJECT_COLORS = ["bg-emerald-500", "bg-blue-500", "bg-amber-500", "bg-violet-500", "bg-sky-500"];
 
 export default function Dashboard() {
+  const queryClient = useQueryClient();
   const profile = useQuery({ queryKey: ["students", "me"], queryFn: getMe });
   const syllabus = useQuery({ queryKey: ["syllabus", "me"], queryFn: getMySyllabus });
   const analytics = useQuery({ queryKey: ["analytics", "me"], queryFn: getMyAnalytics });
   const attempts = useQuery({ queryKey: ["quizzes", "attempts", "me"], queryFn: listMyAttempts });
+  const activity = useQuery({ queryKey: ["activity", "me"], queryFn: getMyActivity });
+
+  const toggleTopic = useMutation({
+    mutationFn: ({ topicId, status }: { topicId: number; status: TopicStatus }) =>
+      updateTopicProgress(topicId, status),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["analytics", "me"] });
+    },
+  });
 
   if (profile.isLoading || syllabus.isLoading || analytics.isLoading) {
-    return <div className="p-8">Loading dashboard...</div>;
+    return <div className="p-8 text-slate-500">Loading dashboard...</div>;
   }
   if (profile.isError || !profile.data) {
     return <div className="p-8 text-red-600">Could not load your profile.</div>;
   }
 
-  const enrollment = profile.data.enrollments.find((e) => e.active);
+  const allTopics = syllabus.data?.subjects.flatMap((s) => s.topics) ?? [];
+  const totalTopics = allTopics.length;
+  const completedTopics = allTopics.filter((t) => t.status === "completed").length;
+  const overallPercent = syllabus.data?.overall_completion_percent ?? 0;
+
+  const subjectProgress =
+    syllabus.data?.subjects.map((subject) => {
+      const total = subject.topics.length;
+      const completed = subject.topics.filter((t) => t.status === "completed").length;
+      return {
+        name: subject.name,
+        percent: total > 0 ? Math.round((completed / total) * 100) : 0,
+      };
+    }) ?? [];
+
+  const todaysPlan = allTopics.filter((t) => t.status !== "completed").slice(0, 3);
   const weakTopics = analytics.data?.weak_topics ?? [];
-  const strongTopics = analytics.data?.strong_topics ?? [];
-  const recommendation = weakTopics[0];
+  const recentAttempt = attempts.data?.[0];
 
   return (
-    <div className="mx-auto max-w-3xl p-8">
-      <div className="mb-6 rounded-lg bg-slate-900 p-6 text-white">
-        <h1 className="text-xl font-semibold">Good to see you, {profile.data.name}</h1>
-        {enrollment && (
-          <p className="text-sm text-slate-300">
-            {enrollment.course} · Semester {enrollment.semester}
-          </p>
-        )}
-        {syllabus.data && (
-          <div className="mt-4">
-            <div className="h-2 w-full rounded-full bg-slate-700">
-              <div
-                className="h-2 rounded-full bg-white"
-                style={{ width: `${syllabus.data.overall_completion_percent}%` }}
-              />
-            </div>
-            <p className="mt-1 text-xs text-slate-300">
-              {syllabus.data.overall_completion_percent}% syllabus complete
-            </p>
+    <div className="mx-auto max-w-6xl space-y-6 p-8">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {getGreeting()}, {profile.data.name.split(" ")[0]}! 👋
+          </h1>
+          <p className="mt-1 italic text-slate-500">"Small consistent steps lead to big results."</p>
+        </div>
+        <div className="text-right">
+          <p className="text-sm text-slate-500">{formatFriendlyDate(new Date())}</p>
+          <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2">
+            <p className="text-sm font-semibold text-emerald-700">Keep going!</p>
+            <p className="text-xs text-emerald-600">You're doing great.</p>
           </div>
-        )}
-      </div>
-
-      <div className="mb-6 grid grid-cols-2 gap-4">
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <h2 className="mb-2 text-sm font-medium text-emerald-700">Strong topics</h2>
-          {strongTopics.length === 0 ? (
-            <p className="text-sm text-slate-500">No data yet</p>
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {strongTopics.map((t) => (
-                <li key={t.topic_id}>
-                  {t.topic_title} <span className="text-slate-500">{t.accuracy_percent}%</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <h2 className="mb-2 text-sm font-medium text-red-700">Needs attention</h2>
-          {weakTopics.length === 0 ? (
-            <p className="text-sm text-slate-500">No data yet</p>
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {weakTopics.map((t) => (
-                <li key={t.topic_id}>
-                  {t.topic_title} <span className="text-slate-500">{t.accuracy_percent}% ⚠️</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </div>
 
-      {recommendation && (
-        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <h2 className="mb-1 text-sm font-medium text-amber-800">Today's recommendation</h2>
-          <p className="text-sm text-amber-900">
-            Revise <span className="font-semibold">{recommendation.topic_title}</span> — your accuracy is{" "}
-            {recommendation.accuracy_percent}%.
-          </p>
-          <Link
-            to={`/mentor?topic=${encodeURIComponent(recommendation.topic_title)}`}
-            className="mt-2 inline-block text-sm font-medium text-amber-900 underline"
-          >
-            Ask the mentor about this
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50">
+              <FileText className="h-4 w-4 text-indigo-600" />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800">Syllabus Progress</h2>
+          </div>
+          <div className="flex items-center gap-4">
+            <DonutProgress percent={overallPercent} />
+            <div>
+              <p className="text-xs text-slate-500">Topics completed</p>
+              <p className="font-bold text-slate-900">
+                {completedTopics} / {totalTopics}
+              </p>
+            </div>
+          </div>
+          <Link to="/syllabus" className="mt-3 flex items-center gap-1 text-xs font-medium text-indigo-600">
+            View Syllabus <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
-      )}
 
-      <div className="rounded-lg border bg-white p-4 shadow-sm">
-        <h2 className="mb-2 text-sm font-medium">Recent activity</h2>
-        {!attempts.data || attempts.data.length === 0 ? (
-          <p className="text-sm text-slate-500">No quiz attempts yet.</p>
-        ) : (
-          <ul className="space-y-1 text-sm">
-            {attempts.data.map((a) => (
-              <li key={a.id} className="flex justify-between">
-                <span>{a.quiz_title}</span>
-                <span className="text-slate-500">{a.score}%</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50">
+              <BarChart3 className="h-4 w-4 text-emerald-600" />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800">Recent Quiz Score</h2>
+          </div>
+          {recentAttempt ? (
+            <>
+              <p className="text-3xl font-bold text-emerald-600">{recentAttempt.score}%</p>
+              <p className="text-xs text-slate-500">{recentAttempt.quiz_title}</p>
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">No quizzes taken yet</p>
+          )}
+          <Link to="/analytics" className="mt-3 flex items-center gap-1 text-xs font-medium text-indigo-600">
+            View Performance <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+
+        <div className="rounded-2xl border border-slate-100 bg-indigo-50 p-4 shadow-sm">
+          <div className="mb-3 flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white">
+              <MessageCircle className="h-4 w-4 text-indigo-600" />
+            </div>
+            <h2 className="text-sm font-semibold text-slate-800">AI Mentor</h2>
+          </div>
+          <p className="text-sm text-slate-600">Stuck on a topic? Ask your AI mentor anything!</p>
+          <Link
+            to="/mentor"
+            className="mt-3 flex w-fit items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            Start Chat <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CheckSquare className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-800">Today's Plan</h2>
+            </div>
+            <Link to="/syllabus" className="flex items-center gap-1 text-xs font-medium text-indigo-600">
+              View All <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {todaysPlan.length === 0 ? (
+            <p className="text-sm text-slate-500">Nothing left — great job!</p>
+          ) : (
+            <ul className="space-y-3">
+              {todaysPlan.map((topic) => (
+                <li key={topic.id} className="flex items-center gap-3 text-sm">
+                  <button
+                    onClick={() =>
+                      toggleTopic.mutate({
+                        topicId: topic.id,
+                        status: topic.status === "in_progress" ? "completed" : "in_progress",
+                      })
+                    }
+                    aria-label={`Toggle ${topic.title}`}
+                  >
+                    {topic.status === "in_progress" ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                    ) : (
+                      <Circle className="h-5 w-5 text-slate-300" />
+                    )}
+                  </button>
+                  <span className="text-slate-700">{topic.title}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-500" />
+              <h2 className="text-sm font-semibold text-slate-800">Weak Topics</h2>
+            </div>
+            <Link to="/analytics" className="flex items-center gap-1 text-xs font-medium text-indigo-600">
+              View Analytics <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {weakTopics.length === 0 ? (
+            <p className="text-sm text-slate-500">No weak topics identified yet</p>
+          ) : (
+            <ul className="space-y-3">
+              {weakTopics.map((t) => (
+                <li key={t.topic_id} className="flex items-center gap-3">
+                  <span className="w-28 truncate text-sm text-slate-600">{t.topic_title}</span>
+                  <div className="h-2 flex-1 rounded-full bg-slate-100">
+                    <div
+                      className={`h-2 rounded-full ${t.accuracy_percent < 50 ? "bg-red-500" : "bg-amber-500"}`}
+                      style={{ width: `${t.accuracy_percent}%` }}
+                    />
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">{t.accuracy_percent}%</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-800">Subject Progress</h2>
+            </div>
+            <Link to="/syllabus" className="flex items-center gap-1 text-xs font-medium text-indigo-600">
+              View All <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {subjectProgress.length === 0 ? (
+            <p className="text-sm text-slate-500">No subjects yet</p>
+          ) : (
+            <ul className="space-y-3">
+              {subjectProgress.map((s, i) => (
+                <li key={s.name} className="flex items-center gap-3">
+                  <span className="w-36 truncate text-sm text-slate-600">{s.name}</span>
+                  <div className="h-2 flex-1 rounded-full bg-slate-100">
+                    <div
+                      className={`h-2 rounded-full ${SUBJECT_COLORS[i % SUBJECT_COLORS.length]}`}
+                      style={{ width: `${s.percent}%` }}
+                    />
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">{s.percent}%</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-semibold text-slate-800">Recent Activity</h2>
+            </div>
+            <Link to="/quiz" className="flex items-center gap-1 text-xs font-medium text-indigo-600">
+              View All <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {!activity.data || activity.data.length === 0 ? (
+            <p className="text-sm text-slate-500">No activity yet</p>
+          ) : (
+            <ul className="space-y-3">
+              {activity.data.slice(0, 5).map((item, index) => {
+                const Icon = ACTIVITY_ICON[item.type];
+                return (
+                  <li key={`${item.timestamp}-${index}`} className="flex items-center justify-between text-sm">
+                    <span className="flex items-center gap-2 text-slate-700">
+                      <Icon className="h-4 w-4 text-slate-400" />
+                      {item.title}
+                    </span>
+                    <span className="text-xs text-slate-400">{formatRelativeTime(item.timestamp)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -14,6 +14,7 @@ class TopicPublic(BaseModel):
     title: str
     order: int
     description: str | None
+    module: str | None = None
     status: TopicStatus = "not_started"
 
 
