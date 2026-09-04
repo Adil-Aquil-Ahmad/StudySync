@@ -1,0 +1,117 @@
+from abc import ABC, abstractmethod
+from functools import lru_cache
+
+
+class LLMService(ABC):
+    @abstractmethod
+    def generate(self, prompt: str, context: str) -> str: ...
+
+    @abstractmethod
+    def chat(self, messages: list[dict[str, str]], context: str) -> str: ...
+
+    @abstractmethod
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        """Reserved for Phase 2 LLM-assisted short-answer grading. Not called in Phase 1."""
+
+
+class AnthropicProvider(LLMService):
+    def __init__(self) -> None:
+        from app.core.config import get_settings
+
+        self._settings = get_settings()
+        self._client = None
+        if self._settings.anthropic_api_key:
+            from anthropic import Anthropic
+
+            self._client = Anthropic(api_key=self._settings.anthropic_api_key)
+
+    def _require_client(self):
+        if self._client is None:
+            raise RuntimeError(
+                "ANTHROPIC_API_KEY is not configured. Set it in backend/.env to enable the AI mentor."
+            )
+        return self._client
+
+    def generate(self, prompt: str, context: str) -> str:
+        client = self._require_client()
+        response = client.messages.create(
+            model=self._settings.llm_model,
+            max_tokens=1024,
+            system=context,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return response.content[0].text
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        client = self._require_client()
+        response = client.messages.create(
+            model=self._settings.llm_model,
+            max_tokens=1024,
+            system=context,
+            messages=messages,
+        )
+        return response.content[0].text
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        raise NotImplementedError("Reserved for Phase 2")
+
+
+class GeminiProvider(LLMService):
+    def __init__(self) -> None:
+        from app.core.config import get_settings
+
+        self._settings = get_settings()
+        self._client = None
+        if self._settings.gemini_api_key:
+            from google import genai
+
+            self._client = genai.Client(api_key=self._settings.gemini_api_key)
+
+    def _require_client(self):
+        if self._client is None:
+            raise RuntimeError(
+                "GEMINI_API_KEY is not configured. Set it in backend/.env to enable the AI mentor."
+            )
+        return self._client
+
+    def generate(self, prompt: str, context: str) -> str:
+        from google.genai import types
+
+        client = self._require_client()
+        response = client.models.generate_content(
+            model=self._settings.llm_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(system_instruction=context),
+        )
+        return response.text
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        from google.genai import types
+
+        client = self._require_client()
+        contents = [
+            types.Content(
+                role=("model" if m["role"] == "assistant" else "user"),
+                parts=[types.Part(text=m["content"])],
+            )
+            for m in messages
+        ]
+        response = client.models.generate_content(
+            model=self._settings.llm_model,
+            contents=contents,
+            config=types.GenerateContentConfig(system_instruction=context),
+        )
+        return response.text
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        raise NotImplementedError("Reserved for Phase 2")
+
+
+@lru_cache
+def get_llm_service() -> LLMService:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    if settings.gemini_api_key:
+        return GeminiProvider()
+    return AnthropicProvider()

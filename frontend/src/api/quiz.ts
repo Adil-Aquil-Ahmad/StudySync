@@ -1,0 +1,71 @@
+import client from "./client";
+
+export type QuestionType = "mcq" | "numerical" | "short_answer";
+export type QuizType = "topic_test" | "mock" | "revision";
+
+export interface QuestionPublic {
+  id: number;
+  text: string;
+  type: QuestionType;
+  options: string[] | null;
+  difficulty: string;
+}
+
+export interface QuizPublic {
+  id: number;
+  title: string;
+  type: QuizType;
+  questions: QuestionPublic[];
+}
+
+export interface QuizListItem {
+  id: number;
+  title: string;
+  type: QuizType;
+}
+
+export interface AnswerSubmission {
+  question_id: number;
+  answer: string;
+  time_taken_seconds?: number;
+}
+
+export interface ResponseResult {
+  question_id: number;
+  is_correct: boolean | null;
+  correct_answer: string | null;
+}
+
+export interface AttemptResult {
+  attempt_id: number;
+  score: number;
+  max_score: number;
+  results: ResponseResult[];
+}
+
+export async function listQuizzes(): Promise<QuizListItem[]> {
+  const { data } = await client.get<QuizListItem[]>("/quizzes");
+  return data;
+}
+
+export async function getQuiz(quizId: number): Promise<QuizPublic> {
+  const { data } = await client.get<QuizPublic>(`/quizzes/${quizId}`);
+  return data;
+}
+
+export async function submitAttempt(quizId: number, answers: AnswerSubmission[]): Promise<AttemptResult> {
+  const { data } = await client.post<AttemptResult>(`/quizzes/${quizId}/attempts`, { answers });
+  return data;
+}
+
+export interface AttemptSummary {
+  id: number;
+  quiz_title: string;
+  score: number | null;
+  completed_at: string | null;
+}
+
+export async function listMyAttempts(): Promise<AttemptSummary[]> {
+  const { data } = await client.get<AttemptSummary[]>("/quizzes/attempts/me");
+  return data;
+}
