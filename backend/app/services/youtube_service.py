@@ -1,3 +1,4 @@
+import html
 import json
 import re
 
@@ -41,9 +42,9 @@ def fetch_video_metadata(video_id: str) -> dict:
 
     snippet = items[0]["snippet"]
     return {
-        "title": snippet.get("title", ""),
-        "description": snippet.get("description", ""),
-        "channel_title": snippet.get("channelTitle", ""),
+        "title": html.unescape(snippet.get("title", "")),
+        "description": html.unescape(snippet.get("description", "")),
+        "channel_title": html.unescape(snippet.get("channelTitle", "")),
     }
 
 
@@ -53,6 +54,78 @@ def _strip_code_fences(text: str) -> str:
     if match:
         return match.group(1)
     return text
+
+
+def classify_topic_query(llm: LLMService, student_context: str, query: str) -> dict:
+    prompt = f"""The student wants to search YouTube for the topic below. Check ONLY against the SYLLABUS
+PROGRESS section of the student context provided separately — the specific subjects and topics they have
+actually added to their syllabus. Do not use your own general knowledge of what subjects usually accompany
+their course; only what is explicitly listed there counts.
+
+SEARCH QUERY: {query}
+
+Rules:
+- If the query clearly matches, or is a clear sub-topic of, one of the subjects/topics listed under
+  SYLLABUS PROGRESS, mark it relevant and name that exact subject (as written there) in "matched_subject".
+- If the query does not match anything currently listed under SYLLABUS PROGRESS — even if it is a
+  legitimate academic topic in general — mark it NOT relevant, and say in "reasoning" that it isn't part
+  of their currently added syllabus yet.
+- If it's clearly unrelated entertainment (games, movies, sports, celebrities, etc.), mark it NOT relevant.
+
+Return STRICT JSON only, no markdown fences, no commentary:
+{{"relevant": true | false, "matched_subject": "<exact subject name from SYLLABUS PROGRESS>" | null, "reasoning": "one sentence"}}"""
+
+    raw = llm.generate(prompt, student_context)
+    cleaned = _strip_code_fences(raw)
+    try:
+        result = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Could not parse the relevance response: {exc}") from exc
+
+    if not isinstance(result.get("relevant"), bool):
+        raise ValueError(f"Unexpected relevant value: {result.get('relevant')!r}")
+
+    return result
+
+
+def search_videos(query: str, max_results: int = 12) -> list[dict]:
+    settings = get_settings()
+    if not settings.youtube_api_key:
+        raise RuntimeError(
+            "YOUTUBE_API_KEY is not configured. Set it in backend/.env to enable video search."
+        )
+
+    response = httpx.get(
+        "https://www.googleapis.com/youtube/v3/search",
+        params={
+            "part": "snippet",
+            "type": "video",
+            "q": query,
+            "maxResults": max_results,
+            "key": settings.youtube_api_key,
+        },
+        timeout=10.0,
+    )
+    response.raise_for_status()
+    data = response.json()
+
+    results = []
+    for item in data.get("items", []):
+        snippet = item.get("snippet", {})
+        video_id = item.get("id", {}).get("videoId")
+        if not video_id:
+            continue
+        thumbnails = snippet.get("thumbnails", {})
+        thumbnail_url = (thumbnails.get("medium") or thumbnails.get("default") or {}).get("url", "")
+        results.append(
+            {
+                "video_id": video_id,
+                "title": html.unescape(snippet.get("title", "")),
+                "channel_title": html.unescape(snippet.get("channelTitle", "")),
+                "thumbnail_url": thumbnail_url,
+            }
+        )
+    return results
 
 
 def classify_video(llm: LLMService, student_context: str, metadata: dict, topic_hint: str = "") -> dict:

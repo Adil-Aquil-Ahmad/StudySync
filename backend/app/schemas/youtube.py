@@ -19,6 +19,24 @@ class VideoCheckResult(BaseModel):
     reasoning: str
 
 
+class VideoSearchRequest(BaseModel):
+    query: str
+
+
+class VideoSearchResultItem(BaseModel):
+    video_id: str
+    title: str
+    channel_title: str
+    thumbnail_url: str
+
+
+class VideoSearchResponse(BaseModel):
+    allowed: bool
+    reasoning: str
+    matched_subject: str | None = None
+    results: list[VideoSearchResultItem]
+
+
 class VideoCheckHistoryItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

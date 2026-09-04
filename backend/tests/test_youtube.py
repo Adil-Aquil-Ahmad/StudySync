@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app.services.llm_service import LLMService
-from app.services.youtube_service import classify_video, extract_video_id
+from app.services.youtube_service import classify_topic_query, classify_video, extract_video_id, search_videos
 from tests.conftest import signup
 
 SAMPLE_METADATA = {
@@ -167,3 +167,150 @@ def test_list_my_checks_returns_history_for_current_student_only(client, monkeyp
     body = response.json()
     assert len(body) == 1
     assert body[0]["video_id"] == "dQw4w9WgXcQ"
+
+
+SAMPLE_SEARCH_RESPONSE = {
+    "items": [
+        {
+            "id": {"videoId": "abc123"},
+            "snippet": {
+                "title": "Deadlock in Operating Systems Explained",
+                "channelTitle": "CS Basics",
+                "thumbnails": {"medium": {"url": "https://i.ytimg.com/vi/abc123/mqdefault.jpg"}},
+            },
+        },
+        {
+            "id": {"videoId": "def456"},
+            "snippet": {
+                "title": "Banker's Algorithm",
+                "channelTitle": "GATE Prep",
+                "thumbnails": {"default": {"url": "https://i.ytimg.com/vi/def456/default.jpg"}},
+            },
+        },
+    ]
+}
+
+
+def test_classify_topic_query_parses_clean_json():
+    llm = StubLLMService(json.dumps({"relevant": True, "reasoning": "Core OS topic."}))
+    result = classify_topic_query(llm, "STUDENT CONTEXT", "deadlocks")
+    assert result["relevant"] is True
+    assert llm.received_context == "STUDENT CONTEXT"
+
+
+def test_classify_topic_query_raises_clear_error_on_invalid_json():
+    llm = StubLLMService("not valid json at all")
+    with pytest.raises(ValueError, match="Could not parse"):
+        classify_topic_query(llm, "STUDENT CONTEXT", "deadlocks")
+
+
+def test_classify_topic_query_raises_on_non_boolean_relevant_value():
+    llm = StubLLMService(json.dumps({"relevant": "yes", "reasoning": "?"}))
+    with pytest.raises(ValueError, match="Unexpected relevant value"):
+        classify_topic_query(llm, "STUDENT CONTEXT", "deadlocks")
+
+
+def test_search_videos_parses_items_into_flat_results(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return SAMPLE_SEARCH_RESPONSE
+
+    monkeypatch.setattr("app.services.youtube_service.httpx.get", lambda *a, **k: FakeResponse())
+    monkeypatch.setattr(
+        "app.services.youtube_service.get_settings",
+        lambda: type("S", (), {"youtube_api_key": "fake-key"})(),
+    )
+
+    results = search_videos("deadlocks")
+    assert len(results) == 2
+    assert results[0] == {
+        "video_id": "abc123",
+        "title": "Deadlock in Operating Systems Explained",
+        "channel_title": "CS Basics",
+        "thumbnail_url": "https://i.ytimg.com/vi/abc123/mqdefault.jpg",
+    }
+    assert results[1]["thumbnail_url"] == "https://i.ytimg.com/vi/def456/default.jpg"
+
+
+def test_search_videos_raises_when_api_key_missing(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.youtube_service.get_settings",
+        lambda: type("S", (), {"youtube_api_key": ""})(),
+    )
+    with pytest.raises(RuntimeError, match="YOUTUBE_API_KEY"):
+        search_videos("deadlocks")
+
+
+def test_search_route_returns_results_for_relevant_topic(client, monkeypatch):
+    stub = StubLLMService(json.dumps({"relevant": True, "reasoning": "Core OS topic."}))
+    monkeypatch.setattr("app.api.routes.youtube.get_llm_service", lambda: stub)
+    monkeypatch.setattr(
+        "app.api.routes.youtube.search_videos",
+        lambda query, max_results=12: [
+            {"video_id": "abc123", "title": "Deadlocks", "channel_title": "CS Basics", "thumbnail_url": "x"}
+        ],
+    )
+
+    token = signup(client)
+    response = client.post(
+        "/youtube/search", headers={"Authorization": f"Bearer {token}"}, json={"query": "deadlocks"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["allowed"] is True
+    assert len(body["results"]) == 1
+    assert body["results"][0]["video_id"] == "abc123"
+
+
+def test_search_route_enriches_youtube_query_with_matched_subject(client, monkeypatch):
+    stub = StubLLMService(
+        json.dumps({"relevant": True, "matched_subject": "Operating Systems", "reasoning": "Matches OS."})
+    )
+    monkeypatch.setattr("app.api.routes.youtube.get_llm_service", lambda: stub)
+
+    received_queries = []
+
+    def fake_search_videos(query, max_results=12):
+        received_queries.append(query)
+        return []
+
+    monkeypatch.setattr("app.api.routes.youtube.search_videos", fake_search_videos)
+
+    token = signup(client)
+    response = client.post(
+        "/youtube/search", headers={"Authorization": f"Bearer {token}"}, json={"query": "deadlocks"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["matched_subject"] == "Operating Systems"
+    assert received_queries == ["deadlocks Operating Systems"]
+
+
+def test_search_route_blocks_irrelevant_topic_without_calling_youtube(client, monkeypatch):
+    stub = StubLLMService(json.dumps({"relevant": False, "reasoning": "Entertainment, not academic."}))
+    monkeypatch.setattr("app.api.routes.youtube.get_llm_service", lambda: stub)
+
+    def fail_if_called(query, max_results=12):
+        raise AssertionError("search_videos should not be called for a blocked topic")
+
+    monkeypatch.setattr("app.api.routes.youtube.search_videos", fail_if_called)
+
+    token = signup(client)
+    response = client.post(
+        "/youtube/search", headers={"Authorization": f"Bearer {token}"}, json={"query": "pokemon"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["allowed"] is False
+    assert body["results"] == []
+
+
+def test_search_route_rejects_empty_query(client):
+    token = signup(client)
+    response = client.post(
+        "/youtube/search", headers={"Authorization": f"Bearer {token}"}, json={"query": "   "}
+    )
+    assert response.status_code == 422

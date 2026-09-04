@@ -31,3 +31,22 @@ export async function listMyVideoChecks(): Promise<VideoCheckHistoryItem[]> {
   const { data } = await client.get<VideoCheckHistoryItem[]>("/youtube/checks/me");
   return data;
 }
+
+export interface VideoSearchResultItem {
+  video_id: string;
+  title: string;
+  channel_title: string;
+  thumbnail_url: string;
+}
+
+export interface VideoSearchResponse {
+  allowed: boolean;
+  reasoning: string;
+  matched_subject: string | null;
+  results: VideoSearchResultItem[];
+}
+
+export async function searchVideos(query: string): Promise<VideoSearchResponse> {
+  const { data } = await client.post<VideoSearchResponse>("/youtube/search", { query });
+  return data;
+}

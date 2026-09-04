@@ -114,15 +114,28 @@ class GeminiProvider(LLMService):
         attempts = 3
         delay_seconds = 2
 
+        last_error = None
         for attempt in range(1, attempts + 1):
             try:
                 return client.models.generate_content(**kwargs)
-            except errors.ServerError:
+            except errors.ClientError as exc:
+                # google.genai's raw str(exc) dumps the entire error details payload
+                # (quota metrics, links, etc.) - surface only the clean message.
+                if exc.code == 429:
+                    raise RuntimeError(
+                        "Gemini's free-tier daily request limit has been reached. Try again tomorrow."
+                    ) from exc
+                raise RuntimeError(f"Gemini request failed: {exc.message or exc.status}") from exc
+            except errors.ServerError as exc:
                 # Gemini's free/shared model tier occasionally returns transient 5xx
                 # ("high demand") errors - retry a couple of times before giving up.
-                if attempt == attempts:
-                    raise
-                time.sleep(delay_seconds * attempt)
+                last_error = exc
+                if attempt < attempts:
+                    time.sleep(delay_seconds * attempt)
+
+        raise RuntimeError(
+            f"Gemini is temporarily overloaded: {last_error.message or last_error.status}"
+        ) from last_error
 
     def generate(self, prompt: str, context: str) -> str:
         from google.genai import types

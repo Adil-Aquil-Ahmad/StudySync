@@ -6,12 +6,61 @@ from app.core.database import get_db
 from app.models.student import Student
 from app.models.syllabus_topic import SyllabusTopic
 from app.models.video_check import VideoCheck
-from app.schemas.youtube import VideoCheckHistoryItem, VideoCheckRequest, VideoCheckResult
+from app.schemas.youtube import (
+    VideoCheckHistoryItem,
+    VideoCheckRequest,
+    VideoCheckResult,
+    VideoSearchRequest,
+    VideoSearchResponse,
+)
 from app.services.context_builder import build_context
 from app.services.llm_service import get_llm_service
-from app.services.youtube_service import classify_video, extract_video_id, fetch_video_metadata
+from app.services.youtube_service import (
+    classify_topic_query,
+    classify_video,
+    extract_video_id,
+    fetch_video_metadata,
+    search_videos,
+)
 
 router = APIRouter(prefix="/youtube", tags=["youtube"])
+
+
+@router.post("/search", response_model=VideoSearchResponse)
+def search_topic(
+    payload: VideoSearchRequest,
+    current: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+) -> VideoSearchResponse:
+    query = payload.query.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="Search query cannot be empty.")
+
+    student_context = build_context(db, current.id)
+    llm = get_llm_service()
+    try:
+        gate = classify_topic_query(llm, student_context, query)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Topic relevance check is temporarily unavailable: {exc}"
+        ) from exc
+
+    if not gate["relevant"]:
+        return VideoSearchResponse(allowed=False, reasoning=gate["reasoning"], matched_subject=None, results=[])
+
+    matched_subject = gate.get("matched_subject")
+    refined_query = f"{query} {matched_subject}" if matched_subject else query
+
+    try:
+        raw_results = search_videos(refined_query)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not reach YouTube: {exc}") from exc
+
+    return VideoSearchResponse(
+        allowed=True, reasoning=gate["reasoning"], matched_subject=matched_subject, results=raw_results
+    )
 
 
 @router.post("/check", response_model=VideoCheckResult, status_code=status.HTTP_201_CREATED)
