@@ -177,11 +177,106 @@ class GeminiProvider(LLMService):
         return response.text
 
 
+class GroqProvider(LLMService):
+    def __init__(self) -> None:
+        from app.core.config import get_settings
+
+        self._settings = get_settings()
+
+    def _require_api_key(self) -> str:
+        if not self._settings.groq_api_key:
+            raise RuntimeError("GROQ_API_KEY is not configured. Set it in backend/.env to enable the Groq fallback.")
+        return self._settings.groq_api_key
+
+    def _chat_completion(self, messages: list[dict[str, str]]) -> str:
+        import httpx
+
+        api_key = self._require_api_key()
+        response = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": self._settings.groq_model,
+                "messages": messages,
+                "max_tokens": 2048,
+                # the default groq_model (openai/gpt-oss-*) is a reasoning model that spends
+                # tokens on a hidden "reasoning" field before the real answer - low effort
+                # keeps that budget small so the actual content doesn't get truncated away.
+                "reasoning_effort": "low",
+            },
+            timeout=30.0,
+        )
+        if response.status_code == 429:
+            raise RuntimeError("Groq's free-tier request limit has been reached.")
+        if response.is_error:
+            detail = response.json().get("error", {}).get("message", response.text)
+            raise RuntimeError(f"Groq request failed: {detail}")
+
+        return response.json()["choices"][0]["message"]["content"]
+
+    def generate(self, prompt: str, context: str) -> str:
+        return self._chat_completion([{"role": "system", "content": context}, {"role": "user", "content": prompt}])
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        groq_messages = [{"role": "system", "content": context}]
+        groq_messages.extend({"role": m["role"], "content": m["content"]} for m in messages)
+        return self._chat_completion(groq_messages)
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        raise NotImplementedError("Reserved for Phase 2")
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        raise RuntimeError("Document extraction isn't supported by the Groq fallback provider.")
+
+
+class FailoverLLMService(LLMService):
+    """Wraps two providers, always calling the currently-active one first.
+
+    When the active provider raises a RuntimeError (our providers use that for
+    quota/rate-limit/config failures), this switches the active provider to the other
+    one and retries once. The switch persists on this instance, which is cached as a
+    singleton by get_llm_service(), so once one provider is exhausted every subsequent
+    request uses the other - until IT fails too, at which point control flips back.
+    """
+
+    def __init__(self, primary: LLMService, secondary: LLMService, primary_name: str, secondary_name: str):
+        self._providers = {primary_name: primary, secondary_name: secondary}
+        self._active = primary_name
+        self._other = secondary_name
+
+    def _call_with_failover(self, method_name: str, *args):
+        try:
+            return getattr(self._providers[self._active], method_name)(*args)
+        except RuntimeError as primary_error:
+            self._active, self._other = self._other, self._active
+            try:
+                return getattr(self._providers[self._active], method_name)(*args)
+            except RuntimeError:
+                self._active, self._other = self._other, self._active
+                raise primary_error
+
+    def generate(self, prompt: str, context: str) -> str:
+        return self._call_with_failover("generate", prompt, context)
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        return self._call_with_failover("chat", messages, context)
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        raise NotImplementedError("Reserved for Phase 2")
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        return self._call_with_failover("extract_document", prompt, file_bytes, mime_type)
+
+
 @lru_cache
 def get_llm_service() -> LLMService:
     from app.core.config import get_settings
 
     settings = get_settings()
+    if settings.gemini_api_key and settings.groq_api_key:
+        return FailoverLLMService(GeminiProvider(), GroqProvider(), "gemini", "groq")
     if settings.gemini_api_key:
         return GeminiProvider()
+    if settings.groq_api_key:
+        return GroqProvider()
     return AnthropicProvider()

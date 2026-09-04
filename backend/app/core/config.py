@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     llm_model: str = "gemini-3.6-flash"
 
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+
     youtube_api_key: str = ""
 
     cors_origins: list[str] = ["http://localhost:5173"]
