@@ -9,6 +9,7 @@ from app.models.question import Question
 from app.models.attempt import QuizAttempt
 from app.models.response import QuestionResponse
 from app.models.mentor import MentorConversation, MentorMessage
+from app.models.video_check import VideoCheck
 
 __all__ = [
     "Student",
@@ -23,4 +24,5 @@ __all__ = [
     "QuestionResponse",
     "MentorConversation",
     "MentorMessage",
+    "VideoCheck",
 ]

@@ -1,0 +1,85 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_student
+from app.core.database import get_db
+from app.models.student import Student
+from app.models.syllabus_topic import SyllabusTopic
+from app.models.video_check import VideoCheck
+from app.schemas.youtube import VideoCheckHistoryItem, VideoCheckRequest, VideoCheckResult
+from app.services.context_builder import build_context
+from app.services.llm_service import get_llm_service
+from app.services.youtube_service import classify_video, extract_video_id, fetch_video_metadata
+
+router = APIRouter(prefix="/youtube", tags=["youtube"])
+
+
+@router.post("/check", response_model=VideoCheckResult, status_code=status.HTTP_201_CREATED)
+def check_video(
+    payload: VideoCheckRequest,
+    current: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+) -> VideoCheckResult:
+    try:
+        video_id = extract_video_id(payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        metadata = fetch_video_metadata(video_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not reach YouTube: {exc}") from exc
+
+    topic_hint = ""
+    if payload.topic_id is not None:
+        topic = db.get(SyllabusTopic, payload.topic_id)
+        if topic is not None:
+            topic_hint = f"\nThe student is specifically checking this against the topic: {topic.title}."
+
+    student_context = build_context(db, current.id)
+    llm = get_llm_service()
+    try:
+        result = classify_video(llm, student_context, metadata, topic_hint)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Video classification is temporarily unavailable: {exc}"
+        ) from exc
+
+    video_check = VideoCheck(
+        student_id=current.id,
+        video_id=video_id,
+        title=metadata["title"],
+        channel_title=metadata["channel_title"],
+        classification=result["classification"],
+        reasoning=result["reasoning"],
+        topic_id=payload.topic_id,
+    )
+    db.add(video_check)
+    db.commit()
+    db.refresh(video_check)
+
+    return VideoCheckResult(
+        video_id=video_id,
+        title=metadata["title"],
+        channel_title=metadata["channel_title"],
+        classification=result["classification"],
+        reasoning=result["reasoning"],
+    )
+
+
+@router.get("/checks/me", response_model=list[VideoCheckHistoryItem])
+def list_my_checks(
+    current: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+) -> list[VideoCheck]:
+    return (
+        db.query(VideoCheck)
+        .filter(VideoCheck.student_id == current.id)
+        .order_by(VideoCheck.created_at.desc())
+        .limit(20)
+        .all()
+    )

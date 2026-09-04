@@ -9,6 +9,7 @@ import {
   Target,
   Settings,
   LogOut,
+  Youtube,
 } from "lucide-react";
 import { useLogout } from "../hooks/useAuth";
 
@@ -18,6 +19,7 @@ const NAV_ITEMS = [
   { to: "/quiz", label: "Quizzes", icon: FileText },
   { to: "/analytics", label: "Analytics", icon: BarChart3 },
   { to: "/mentor", label: "AI Mentor", icon: MessageCircle },
+  { to: "/videos", label: "Videos", icon: Youtube },
   { to: "/goals", label: "Goals", icon: Target },
 ];
 

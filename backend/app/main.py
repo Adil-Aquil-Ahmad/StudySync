@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import activity, analytics, auth, goals, mentor, quizzes, students, syllabus, syllabus_import
+from app.api.routes import activity, analytics, auth, goals, mentor, quizzes, students, syllabus, syllabus_import, youtube
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -25,6 +25,7 @@ app.include_router(quizzes.router)
 app.include_router(analytics.router)
 app.include_router(mentor.router)
 app.include_router(activity.router)
+app.include_router(youtube.router)
 
 
 @app.get("/health")

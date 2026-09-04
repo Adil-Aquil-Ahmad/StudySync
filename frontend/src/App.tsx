@@ -10,6 +10,7 @@ import Quiz from "./pages/Quiz";
 import QuizTake from "./pages/QuizTake";
 import Analytics from "./pages/Analytics";
 import Mentor from "./pages/Mentor";
+import Videos from "./pages/Videos";
 import Goals from "./pages/Goals";
 import Settings from "./pages/Settings";
 
@@ -27,6 +28,7 @@ export default function App() {
           <Route path="/quiz/:quizId" element={<QuizTake />} />
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/mentor" element={<Mentor />} />
+          <Route path="/videos" element={<Videos />} />
           <Route path="/goals" element={<Goals />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
