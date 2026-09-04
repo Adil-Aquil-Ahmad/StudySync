@@ -37,6 +37,7 @@ export default function Login() {
         <input
           id="login-email"
           name="email"
+          autoComplete="email"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="email"
           placeholder="Email"
@@ -47,6 +48,7 @@ export default function Login() {
         <input
           id="login-password"
           name="password"
+          autoComplete="current-password"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="password"
           placeholder="Password"

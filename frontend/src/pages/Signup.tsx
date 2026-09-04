@@ -47,6 +47,9 @@ export default function Signup() {
         </div>
         <h1 className="text-center text-xl font-semibold text-slate-900">Create account</h1>
         <input
+          id="signup-name"
+          name="name"
+          autoComplete="name"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Name"
           value={form.name}
@@ -54,6 +57,9 @@ export default function Signup() {
           required
         />
         <input
+          id="signup-email"
+          name="email"
+          autoComplete="email"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="email"
           placeholder="Email"
@@ -62,6 +68,9 @@ export default function Signup() {
           required
         />
         <input
+          id="signup-password"
+          name="password"
+          autoComplete="new-password"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           type="password"
           placeholder="Password (min 8 chars)"
@@ -71,6 +80,8 @@ export default function Signup() {
           required
         />
         <input
+          id="signup-course"
+          name="course"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Course (e.g. B.Tech CSE)"
           value={form.course}
@@ -78,26 +89,42 @@ export default function Signup() {
           required
         />
         <div className="flex gap-2">
-          <input
-            className="w-1/2 rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-            type="number"
-            min={1}
-            placeholder="Year"
-            value={form.year}
-            onChange={update("year")}
-            required
-          />
-          <input
-            className="w-1/2 rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-            type="number"
-            min={1}
-            placeholder="Semester"
-            value={form.semester}
-            onChange={update("semester")}
-            required
-          />
+          <div className="w-1/2">
+            <label htmlFor="signup-year" className="mb-1 block text-xs font-medium text-slate-500">
+              Year of study
+            </label>
+            <input
+              id="signup-year"
+              name="year"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              type="number"
+              min={1}
+              placeholder="e.g. 2"
+              value={form.year}
+              onChange={update("year")}
+              required
+            />
+          </div>
+          <div className="w-1/2">
+            <label htmlFor="signup-semester" className="mb-1 block text-xs font-medium text-slate-500">
+              Current semester
+            </label>
+            <input
+              id="signup-semester"
+              name="semester"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              type="number"
+              min={1}
+              placeholder="e.g. 4"
+              value={form.semester}
+              onChange={update("semester")}
+              required
+            />
+          </div>
         </div>
         <input
+          id="signup-academic-year"
+          name="academic_year"
           className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           placeholder="Academic Year (e.g. 2026-27)"
           value={form.academic_year}
