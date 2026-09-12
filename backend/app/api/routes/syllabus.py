@@ -11,6 +11,7 @@ from app.models.student import Student
 from app.models.subject import Subject
 from app.models.syllabus_topic import SyllabusTopic
 from app.schemas.syllabus import SubjectPublic, SyllabusSummary, TopicProgressUpdate, TopicPublic
+from app.services.goal_service import sync_goal_completion_for_topic
 
 router = APIRouter(prefix="/syllabus", tags=["syllabus"])
 
@@ -31,12 +32,12 @@ def get_my_syllabus(
     current: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ) -> SyllabusSummary:
-    enrollment = _active_enrollment(current, db)
+    _active_enrollment(current, db)
 
     subjects = (
         db.query(Subject)
         .options(selectinload(Subject.topics))
-        .filter(Subject.course == enrollment.course, Subject.semester == enrollment.semester)
+        .filter(Subject.student_id == current.id)
         .all()
     )
 
@@ -83,6 +84,10 @@ def update_topic_progress(
     if topic is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
 
+    subject = db.get(Subject, topic.subject_id)
+    if subject is None or subject.student_id != current.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+
     progress = (
         db.query(StudentTopicProgress)
         .filter(StudentTopicProgress.student_id == current.id, StudentTopicProgress.topic_id == topic_id)
@@ -98,6 +103,8 @@ def update_topic_progress(
 
     db.commit()
     db.refresh(progress)
+
+    sync_goal_completion_for_topic(db, current.id, topic_id)
 
     return TopicPublic(
         id=topic.id,

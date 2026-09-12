@@ -1,9 +1,16 @@
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, String, Table, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+
+academic_goal_topic = Table(
+    "academic_goal_topic",
+    Base.metadata,
+    Column("goal_id", Integer, ForeignKey("academic_goal.id", ondelete="CASCADE"), primary_key=True),
+    Column("topic_id", Integer, ForeignKey("syllabus_topic.id", ondelete="CASCADE"), primary_key=True),
+)
 
 
 class AcademicGoal(Base):
@@ -18,3 +25,5 @@ class AcademicGoal(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+    topics: Mapped[list["SyllabusTopic"]] = relationship(secondary=academic_goal_topic)

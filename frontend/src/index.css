@@ -5,6 +5,11 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
+:root {
+  color-scheme: light;
+}
+
 body {
   font-family: var(--font-sans);
+  background-color: #fff;
 }

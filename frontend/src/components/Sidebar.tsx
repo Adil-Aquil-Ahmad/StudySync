@@ -10,17 +10,21 @@ import {
   Settings,
   LogOut,
   Youtube,
+  Timer,
+  Sparkles,
 } from "lucide-react";
 import { useLogout } from "../hooks/useAuth";
 
 const NAV_ITEMS = [
-  { to: "/dashboard", label: "Home", icon: Home },
-  { to: "/syllabus", label: "Syllabus", icon: BookOpen },
-  { to: "/quiz", label: "Quizzes", icon: FileText },
-  { to: "/analytics", label: "Analytics", icon: BarChart3 },
-  { to: "/mentor", label: "AI Mentor", icon: MessageCircle },
-  { to: "/videos", label: "Videos", icon: Youtube },
-  { to: "/goals", label: "Goals", icon: Target },
+  { to: "/dashboard", label: "Home", icon: Home, dataTour: undefined },
+  { to: "/syllabus", label: "Syllabus", icon: BookOpen, dataTour: "nav-syllabus" },
+  { to: "/quiz", label: "Quizzes", icon: FileText, dataTour: "nav-quiz" },
+  { to: "/analytics", label: "Analytics", icon: BarChart3, dataTour: undefined },
+  { to: "/mentor", label: "AI Mentor", icon: MessageCircle, dataTour: "nav-mentor" },
+  { to: "/study-mode", label: "Study Mode", icon: Sparkles, dataTour: undefined },
+  { to: "/videos", label: "Videos", icon: Youtube, dataTour: "nav-videos" },
+  { to: "/goals", label: "Goals", icon: Target, dataTour: "nav-goals" },
+  { to: "/study-sessions", label: "Study Sessions", icon: Timer, dataTour: undefined },
 ];
 
 export default function Sidebar() {
@@ -36,10 +40,11 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 space-y-1">
-        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+        {NAV_ITEMS.map(({ to, label, icon: Icon, dataTour }) => (
           <NavLink
             key={to}
             to={to}
+            data-tour={dataTour}
             className={({ isActive }) =>
               `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 isActive ? "bg-indigo-50 text-indigo-700" : "text-slate-600 hover:bg-slate-50"

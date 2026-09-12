@@ -1,12 +1,14 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { GraduationCap } from "lucide-react";
 import { signup } from "../api/auth";
 import { storeTokens } from "../hooks/useAuth";
+import { useOnboardingTour } from "../contexts/OnboardingTourContext";
 
 export default function Signup() {
   const navigate = useNavigate();
+  const tour = useOnboardingTour();
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -17,10 +19,16 @@ export default function Signup() {
     academic_year: "",
   });
 
+  useEffect(() => {
+    if (tour.status === "not_started") tour.start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const mutation = useMutation({
     mutationFn: signup,
     onSuccess: (tokens) => {
       storeTokens(tokens);
+      if (tour.isActive) tour.next();
       navigate("/dashboard");
     },
   });
@@ -33,6 +41,7 @@ export default function Signup() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-indigo-50/40 via-white to-white py-8">
       <form
+        data-tour="signup-form"
         className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-100 bg-white p-8 shadow-xl"
         onSubmit={(e) => {
           e.preventDefault();
@@ -133,6 +142,7 @@ export default function Signup() {
         />
         {mutation.isError && <p className="text-sm text-red-600">Signup failed. Try a different email.</p>}
         <button
+          data-tour="signup-submit"
           className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           type="submit"
           disabled={mutation.isPending}

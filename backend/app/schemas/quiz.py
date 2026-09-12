@@ -46,8 +46,17 @@ class AttemptSubmit(BaseModel):
 
 class ResponseResult(BaseModel):
     question_id: int
+    question_text: str
+    student_answer: str
     is_correct: bool | None
     correct_answer: str | None = None
+    awarded_fraction: float | None = None
+    pending_review: bool = False
+
+
+class TopicCompletionPrompt(BaseModel):
+    topic_id: int
+    title: str
 
 
 class AttemptResult(BaseModel):
@@ -55,10 +64,12 @@ class AttemptResult(BaseModel):
     score: float
     max_score: int
     results: list[ResponseResult]
+    eligible_for_completion: list[TopicCompletionPrompt] = []
 
 
 class AttemptSummary(BaseModel):
     id: int
+    quiz_id: int
     quiz_title: str
     score: float | None
     completed_at: datetime | None

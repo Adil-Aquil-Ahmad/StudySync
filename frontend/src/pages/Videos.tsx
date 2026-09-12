@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { CheckCircle2, ChevronDown, HelpCircle, PlayCircle, Search, ShieldAlert, XCircle, Youtube } from "lucide-react";
@@ -11,6 +11,8 @@ import {
   type VideoSearchResponse,
 } from "../api/youtube";
 import { getMySyllabus } from "../api/syllabus";
+import { flattenTopics, getRecommendedTopics, type FlatTopic } from "../utils/topics";
+import { useStudySession } from "../contexts/StudySessionContext";
 
 const CLASSIFICATION_STYLES: Record<
   VideoClassification,
@@ -26,9 +28,25 @@ function VideoSearch() {
   const [response, setResponse] = useState<VideoSearchResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [matchedTopicId, setMatchedTopicId] = useState<number | undefined>(undefined);
+  const { logActivity } = useStudySession();
+  const activeVideoRef = useRef<{ videoId: string; title: string; startedAt: number } | null>(null);
+
+  const { data: syllabus } = useQuery({ queryKey: ["syllabus", "me"], queryFn: getMySyllabus });
+  const topics = flattenTopics(syllabus);
+  const recommended = getRecommendedTopics(topics);
+  const trimmedQuery = query.trim();
+  const suggestions = trimmedQuery
+    ? topics
+        .filter((t) => `${t.subjectName} ${t.title}`.toLowerCase().includes(trimmedQuery.toLowerCase()))
+        .slice(0, 6)
+    : recommended;
+  const suggestionsLabel = trimmedQuery ? "Matching topics" : "Recommended";
 
   const mutation = useMutation({
-    mutationFn: () => searchVideos(query.trim()),
+    mutationFn: ({ searchQuery, topicId }: { searchQuery: string; topicId?: number }) =>
+      searchVideos(searchQuery.trim(), topicId),
     onSuccess: (data) => {
       setResponse(data);
       setErrorMessage(null);
@@ -43,6 +61,35 @@ function VideoSearch() {
       }
     },
   });
+
+  function selectSuggestion(topic: FlatTopic) {
+    setQuery(topic.title);
+    setMatchedTopicId(topic.id);
+    setShowSuggestions(false);
+    mutation.mutate({ searchQuery: topic.title, topicId: topic.id });
+  }
+
+  useEffect(() => {
+    if (activeVideoId && response) {
+      const video = response.results.find((v) => v.video_id === activeVideoId);
+      if (video) {
+        activeVideoRef.current = { videoId: activeVideoId, title: video.title, startedAt: Date.now() };
+      }
+    }
+    return () => {
+      if (activeVideoRef.current) {
+        const { videoId, title, startedAt } = activeVideoRef.current;
+        logActivity({
+          type: "video",
+          title,
+          reference_id: videoId,
+          duration_seconds: Math.round((Date.now() - startedAt) / 1000),
+        });
+        activeVideoRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVideoId]);
 
   return (
     <div>
@@ -59,7 +106,10 @@ function VideoSearch() {
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (query.trim()) mutation.mutate();
+          if (query.trim()) {
+            setShowSuggestions(false);
+            mutation.mutate({ searchQuery: query, topicId: matchedTopicId });
+          }
         }}
       >
         <div className="relative flex-1">
@@ -71,8 +121,34 @@ function VideoSearch() {
             className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
             placeholder="e.g. deadlocks in operating systems"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setMatchedTopicId(undefined);
+            }}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
           />
+          {showSuggestions && suggestions.length > 0 && (
+            <div className="absolute z-10 mt-1 w-full rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+              <p className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                {suggestionsLabel}
+              </p>
+              {suggestions.map((topic) => (
+                <button
+                  key={topic.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSuggestion(topic);
+                  }}
+                  className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-indigo-50"
+                >
+                  <span className="text-sm text-slate-800">{topic.title}</span>
+                  <span className="text-xs text-slate-400">{topic.subjectName}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <button
           type="submit"
@@ -88,7 +164,7 @@ function VideoSearch() {
           {errorMessage}
           <button
             type="button"
-            onClick={() => mutation.mutate()}
+            onClick={() => mutation.mutate({ searchQuery: query, topicId: matchedTopicId })}
             className="ml-3 font-semibold underline hover:no-underline"
           >
             Retry
@@ -162,7 +238,7 @@ function VideoUrlCheck() {
   const { data: syllabus } = useQuery({ queryKey: ["syllabus", "me"], queryFn: getMySyllabus });
   const { data: history } = useQuery({ queryKey: ["youtube", "checks", "me"], queryFn: listMyVideoChecks });
 
-  const topics = syllabus?.subjects.flatMap((s) => s.topics.map((t) => ({ ...t, subjectName: s.name }))) ?? [];
+  const topics = flattenTopics(syllabus);
 
   const mutation = useMutation({
     mutationFn: () => checkVideo(url.trim(), topicId ? Number(topicId) : undefined),

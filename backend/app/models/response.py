@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -16,6 +16,7 @@ class QuestionResponse(Base):
     student_answer: Mapped[str] = mapped_column(Text)
     is_correct: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     pending_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    awarded_fraction: Mapped[float | None] = mapped_column(Float, nullable=True)
     time_taken_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -1,5 +1,4 @@
 from app.api.routes.quizzes import _score_answer
-from tests.conftest import signup
 
 
 def test_score_answer_mcq_exact_match(seeded_quiz):
@@ -28,7 +27,7 @@ def test_score_answer_short_answer_is_pending_review(seeded_quiz):
 
 
 def test_quiz_detail_never_exposes_correct_answer(client, seeded_quiz):
-    token = signup(client)
+    token = seeded_quiz["token"]
     response = client.get(
         f"/quizzes/{seeded_quiz['quiz'].id}", headers={"Authorization": f"Bearer {token}"}
     )
@@ -39,7 +38,7 @@ def test_quiz_detail_never_exposes_correct_answer(client, seeded_quiz):
 
 
 def test_submit_attempt_scores_server_side_and_excludes_pending_from_denominator(client, seeded_quiz):
-    token = signup(client)
+    token = seeded_quiz["token"]
     headers = {"Authorization": f"Bearer {token}"}
     quiz_id = seeded_quiz["quiz"].id
 
@@ -69,7 +68,7 @@ def test_submit_attempt_scores_server_side_and_excludes_pending_from_denominator
 
 def test_submit_attempt_client_cannot_forge_score(client, seeded_quiz):
     """The API only accepts {question_id, answer} - there is no client-suppliable score/is_correct field."""
-    token = signup(client)
+    token = seeded_quiz["token"]
     headers = {"Authorization": f"Bearer {token}"}
     quiz_id = seeded_quiz["quiz"].id
 
@@ -85,3 +84,63 @@ def test_submit_attempt_client_cannot_forge_score(client, seeded_quiz):
     assert response.status_code == 201
     body = response.json()
     assert body["score"] == 0.0  # server recomputed it: "3NF" is wrong
+
+
+def _topic_status(client, headers, topic_id):
+    syllabus = client.get("/syllabus/me", headers=headers).json()
+    return next(t["status"] for s in syllabus["subjects"] for t in s["topics"] if t["id"] == topic_id)
+
+
+def test_submit_attempt_marks_topic_in_progress_when_score_not_high_enough(client, seeded_quiz):
+    token = seeded_quiz["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    quiz_id = seeded_quiz["quiz"].id
+    topic = seeded_quiz["topic"]
+
+    response = client.post(
+        f"/quizzes/{quiz_id}/attempts",
+        headers=headers,
+        json={"answers": [{"question_id": seeded_quiz["mcq"].id, "answer": "wrong"}]},
+    )
+    assert response.json()["eligible_for_completion"] == []
+    assert _topic_status(client, headers, topic.id) == "in_progress"
+
+
+def test_submit_attempt_flags_topic_eligible_for_completion_above_threshold(client, seeded_quiz):
+    token = seeded_quiz["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    quiz_id = seeded_quiz["quiz"].id
+    topic = seeded_quiz["topic"]
+
+    response = client.post(
+        f"/quizzes/{quiz_id}/attempts",
+        headers=headers,
+        json={
+            "answers": [
+                {"question_id": seeded_quiz["mcq"].id, "answer": "2NF"},
+                {"question_id": seeded_quiz["numerical"].id, "answer": "4"},
+            ]
+        },
+    )
+    body = response.json()
+    assert body["score"] == 100.0
+    assert body["eligible_for_completion"] == [{"topic_id": topic.id, "title": topic.title}]
+    # not auto-completed - stays in_progress until the student confirms via the popup
+    assert _topic_status(client, headers, topic.id) == "in_progress"
+
+
+def test_submit_attempt_skips_already_completed_topic(client, seeded_quiz):
+    token = seeded_quiz["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    quiz_id = seeded_quiz["quiz"].id
+    topic = seeded_quiz["topic"]
+
+    client.patch(f"/syllabus/topics/{topic.id}/progress", json={"status": "completed"}, headers=headers)
+
+    response = client.post(
+        f"/quizzes/{quiz_id}/attempts",
+        headers=headers,
+        json={"answers": [{"question_id": seeded_quiz["mcq"].id, "answer": "2NF"}]},
+    )
+    assert response.json()["eligible_for_completion"] == []
+    assert _topic_status(client, headers, topic.id) == "completed"

@@ -1,8 +1,5 @@
-from tests.conftest import signup
-
-
 def test_topic_progress_upsert_and_completion_percent(client, seeded_quiz):
-    token = signup(client)
+    token = seeded_quiz["token"]
     headers = {"Authorization": f"Bearer {token}"}
     topic_id = seeded_quiz["topic"].id
 
@@ -32,7 +29,7 @@ def test_topic_progress_upsert_and_completion_percent(client, seeded_quiz):
 
 
 def test_progress_update_unknown_topic_returns_404(client, seeded_quiz):
-    token = signup(client)
+    token = seeded_quiz["token"]
     response = client.patch(
         "/syllabus/topics/99999/progress",
         json={"status": "completed"},

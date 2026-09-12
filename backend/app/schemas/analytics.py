@@ -10,7 +10,7 @@ class TopicAnalytics(BaseModel):
     topic_title: str
     subject_name: str
     answered_count: int
-    correct_count: int
+    correct_count: float
     accuracy_percent: float
     classification: TopicClassification
 

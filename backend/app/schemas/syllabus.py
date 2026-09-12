@@ -36,9 +36,17 @@ class TopicProgressUpdate(BaseModel):
     status: TopicStatus
 
 
+class GoalTopicSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+
+
 class GoalCreate(BaseModel):
     description: str = Field(min_length=1)
     target_date: date
+    topic_ids: list[int] = Field(min_length=1)
 
 
 class GoalUpdate(BaseModel):
@@ -52,3 +60,4 @@ class GoalPublic(BaseModel):
     description: str
     target_date: date
     status: GoalStatus
+    topics: list[GoalTopicSummary] = []

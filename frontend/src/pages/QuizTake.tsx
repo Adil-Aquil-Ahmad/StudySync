@@ -1,14 +1,21 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { CheckCircle2, XCircle, HelpCircle } from "lucide-react";
-import { getQuiz, submitAttempt, type AttemptResult } from "../api/quiz";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
+import { getAttempt, getQuiz, submitAttempt, type AttemptResult, type TopicCompletionPrompt } from "../api/quiz";
+import { updateTopicProgress } from "../api/syllabus";
+import { useStudySession } from "../contexts/StudySessionContext";
+import QuizResultsView from "../components/QuizResultsView";
 
 export default function QuizTake() {
   const { quizId } = useParams<{ quizId: string }>();
   const id = Number(quizId);
+  const queryClient = useQueryClient();
+  const { logActivity } = useStudySession();
+  const startedAtRef = useRef(Date.now());
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [result, setResult] = useState<AttemptResult | null>(null);
+  const [pendingPrompts, setPendingPrompts] = useState<TopicCompletionPrompt[]>([]);
 
   const { data: quiz, isLoading, isError } = useQuery({
     queryKey: ["quiz", id],
@@ -25,8 +32,44 @@ export default function QuizTake() {
           answer,
         })),
       ),
-    onSuccess: (data) => setResult(data),
+    onSuccess: (data) => {
+      setResult(data);
+      setPendingPrompts(data.eligible_for_completion);
+      logActivity({
+        type: "quiz",
+        title: quiz?.title ?? "Quiz",
+        reference_id: String(id),
+        score: data.score,
+        duration_seconds: Math.round((Date.now() - startedAtRef.current) / 1000),
+      });
+    },
   });
+
+  const completeTopicMutation = useMutation({
+    mutationFn: (topicId: number) => updateTopicProgress(topicId, "completed"),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["goals", "me"] });
+      setPendingPrompts((prev) => prev.slice(1));
+    },
+  });
+
+  const hasPendingGrading = result ? result.results.some((r) => r.pending_review) : false;
+
+  const { data: polledAttempt } = useQuery({
+    queryKey: ["quiz-attempt", result?.attempt_id],
+    queryFn: () => getAttempt(result!.attempt_id),
+    enabled: hasPendingGrading,
+    refetchInterval: 3000,
+  });
+
+  useEffect(() => {
+    if (!polledAttempt) return;
+    setResult(polledAttempt);
+    if (polledAttempt.eligible_for_completion.length > 0) {
+      setPendingPrompts((prev) => (prev.length > 0 ? prev : polledAttempt.eligible_for_completion));
+    }
+  }, [polledAttempt]);
 
   if (isLoading) return <div className="p-8 text-slate-500">Loading quiz...</div>;
   if (isError || !quiz) return <div className="p-8 text-red-600">Could not load quiz.</div>;
@@ -35,30 +78,46 @@ export default function QuizTake() {
     return (
       <div className="mx-auto max-w-2xl p-8">
         <h1 className="mb-2 text-2xl font-bold text-slate-900">Results</h1>
-        <p className="mb-4 text-lg text-slate-700">
+        <p className="mb-1 text-lg text-slate-700">
           Score: <span className="font-bold text-indigo-600">{result.score}%</span>
         </p>
-        <ul className="space-y-2">
-          {result.results.map((r) => (
-            <li
-              key={r.question_id}
-              className="flex items-center gap-2 rounded-xl border border-slate-100 bg-white p-3 text-sm shadow-sm"
-            >
-              {r.is_correct === null ? (
-                <HelpCircle className="h-4 w-4 shrink-0 text-slate-400" />
-              ) : r.is_correct ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-              ) : (
-                <XCircle className="h-4 w-4 shrink-0 text-red-500" />
-              )}
-              {r.is_correct === null
-                ? "Pending manual review"
-                : r.is_correct
-                  ? "Correct"
-                  : `Incorrect (correct answer: ${r.correct_answer})`}
-            </li>
-          ))}
-        </ul>
+        {hasPendingGrading && (
+          <p className="mb-4 flex items-center gap-1.5 text-sm text-slate-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Grading your written answers — score will update automatically.
+          </p>
+        )}
+        <div className="mt-4">
+          <QuizResultsView result={result} />
+        </div>
+
+        {pendingPrompts.length > 0 && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+              <p className="mb-4 text-sm text-slate-700">
+                You scored {result.score}% — mark{" "}
+                <span className="font-semibold">{pendingPrompts[0].title}</span> as completed?
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingPrompts((prev) => prev.slice(1))}
+                  className="rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Not yet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => completeTopicMutation.mutate(pendingPrompts[0].topic_id)}
+                  disabled={completeTopicMutation.isPending}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Mark completed
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

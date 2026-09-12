@@ -1,21 +1,30 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Analytics from "../Analytics";
 import * as analyticsApi from "../../api/analytics";
+import * as quizApi from "../../api/quiz";
 
 vi.mock("../../api/analytics");
+vi.mock("../../api/quiz");
 
 function renderAnalytics() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <Analytics />
+      <MemoryRouter>
+        <Analytics />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
 describe("Analytics", () => {
+  beforeEach(() => {
+    vi.mocked(quizApi.listMyAttempts).mockResolvedValue([]);
+  });
+
   it("shows an empty state when there is no quiz history", async () => {
     vi.mocked(analyticsApi.getMyAnalytics).mockResolvedValue({
       topics: [],

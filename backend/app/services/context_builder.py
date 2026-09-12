@@ -37,7 +37,7 @@ def build_context(db: Session, student_id: int) -> str:
         subjects = (
             db.query(Subject)
             .options(selectinload(Subject.topics))
-            .filter(Subject.course == enrollment.course, Subject.semester == enrollment.semester)
+            .filter(Subject.student_id == student_id)
             .all()
         )
         progress_by_topic = {

@@ -12,6 +12,7 @@ import {
   Circle,
   ArrowRight,
   Target,
+  Rocket,
 } from "lucide-react";
 import { getMe } from "../api/students";
 import { getMySyllabus, updateTopicProgress, type TopicStatus } from "../api/syllabus";
@@ -19,6 +20,7 @@ import { getMyAnalytics } from "../api/analytics";
 import { listMyAttempts } from "../api/quiz";
 import { getMyActivity, type ActivityType } from "../api/activity";
 import DonutProgress from "../components/DonutProgress";
+import { useStudySession } from "../contexts/StudySessionContext";
 import { formatFriendlyDate, formatRelativeTime, getGreeting } from "../utils/time";
 
 const ACTIVITY_ICON: Record<ActivityType, typeof FileText> = {
@@ -32,6 +34,7 @@ const SUBJECT_COLORS = ["bg-emerald-500", "bg-blue-500", "bg-amber-500", "bg-vio
 
 export default function Dashboard() {
   const queryClient = useQueryClient();
+  const { isActive: sessionActive, start: startStudySession } = useStudySession();
   const profile = useQuery({ queryKey: ["students", "me"], queryFn: getMe });
   const syllabus = useQuery({ queryKey: ["syllabus", "me"], queryFn: getMySyllabus });
   const analytics = useQuery({ queryKey: ["analytics", "me"], queryFn: getMyAnalytics });
@@ -73,6 +76,15 @@ export default function Dashboard() {
   const weakTopics = analytics.data?.weak_topics ?? [];
   const recentAttempt = attempts.data?.[0];
 
+  async function handleStartStudySession() {
+    try {
+      await document.documentElement.requestFullscreen();
+    } catch {
+      // fullscreen unavailable or denied - still start the timer
+    }
+    startStudySession();
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -90,6 +102,26 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {!sessionActive && (
+        <button
+          type="button"
+          data-tour="start-study-session"
+          onClick={handleStartStudySession}
+          className="flex w-full items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 p-5 text-left text-white shadow-lg transition-transform hover:scale-[1.01]"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15">
+              <Rocket className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="font-semibold">Start Study Session</p>
+              <p className="text-sm text-indigo-100">Go fullscreen and track your focus time.</p>
+            </div>
+          </div>
+          <ArrowRight className="h-5 w-5 shrink-0" />
+        </button>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">

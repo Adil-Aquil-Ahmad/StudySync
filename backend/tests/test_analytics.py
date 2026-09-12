@@ -73,3 +73,34 @@ def test_no_attempts_returns_empty_analytics(client, db_session, seeded_quiz):
     assert summary.topics == []
     assert summary.weak_topics == []
     assert summary.strong_topics == []
+
+
+def test_partial_credit_weights_topic_accuracy_same_as_quiz_score(client, db_session, seeded_quiz):
+    """A short-answer response graded with partial credit (awarded_fraction) should
+    contribute that fraction to topic accuracy, not count as a flat 0 just because
+    is_correct is False - matching how the quiz's own score is computed."""
+    token, student_id = _student_id(client, db_session, "partial@example.com")
+    mcq = seeded_quiz["mcq"]
+
+    for _ in range(4):
+        _submit_mcq(db_session, student_id, seeded_quiz["quiz"].id, mcq.id, True)
+
+    attempt = QuizAttempt(student_id=student_id, quiz_id=seeded_quiz["quiz"].id, score=0)
+    db_session.add(attempt)
+    db_session.flush()
+    db_session.add(
+        QuestionResponse(
+            attempt_id=attempt.id,
+            question_id=mcq.id,
+            student_answer="partial",
+            is_correct=False,
+            pending_review=False,
+            awarded_fraction=0.8,
+        )
+    )
+    db_session.commit()
+
+    summary = get_student_analytics(db_session, student_id)
+    # 4 full-credit + 1 at 0.8 = 4.8 / 5 = 96%, not 4/5 = 80% (which a binary count would give)
+    assert summary.topics[0].correct_count == 4.8
+    assert summary.topics[0].accuracy_percent == 96.0

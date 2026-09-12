@@ -32,8 +32,17 @@ export interface AnswerSubmission {
 
 export interface ResponseResult {
   question_id: number;
+  question_text: string;
+  student_answer: string;
   is_correct: boolean | null;
   correct_answer: string | null;
+  awarded_fraction: number | null;
+  pending_review: boolean;
+}
+
+export interface TopicCompletionPrompt {
+  topic_id: number;
+  title: string;
 }
 
 export interface AttemptResult {
@@ -41,6 +50,7 @@ export interface AttemptResult {
   score: number;
   max_score: number;
   results: ResponseResult[];
+  eligible_for_completion: TopicCompletionPrompt[];
 }
 
 export async function listQuizzes(): Promise<QuizListItem[]> {
@@ -53,13 +63,24 @@ export async function getQuiz(quizId: number): Promise<QuizPublic> {
   return data;
 }
 
+export async function generateQuiz(topicId: number): Promise<QuizPublic> {
+  const { data } = await client.post<QuizPublic>("/quizzes/generate", { topic_id: topicId });
+  return data;
+}
+
 export async function submitAttempt(quizId: number, answers: AnswerSubmission[]): Promise<AttemptResult> {
   const { data } = await client.post<AttemptResult>(`/quizzes/${quizId}/attempts`, { answers });
   return data;
 }
 
+export async function getAttempt(attemptId: number): Promise<AttemptResult> {
+  const { data } = await client.get<AttemptResult>(`/quizzes/attempts/${attemptId}`);
+  return data;
+}
+
 export interface AttemptSummary {
   id: number;
+  quiz_id: number;
   quiz_title: string;
   score: number | null;
   completed_at: string | null;

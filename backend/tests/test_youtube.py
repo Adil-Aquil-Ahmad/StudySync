@@ -314,3 +314,38 @@ def test_search_route_rejects_empty_query(client):
         "/youtube/search", headers={"Authorization": f"Bearer {token}"}, json={"query": "   "}
     )
     assert response.status_code == 422
+
+
+def test_search_route_marks_topic_in_progress_when_topic_id_given(client, seeded_quiz, monkeypatch):
+    stub = StubLLMService(json.dumps({"relevant": True, "reasoning": "Matches syllabus."}))
+    monkeypatch.setattr("app.api.routes.youtube.get_llm_service", lambda: stub)
+    monkeypatch.setattr("app.api.routes.youtube.search_videos", lambda query, max_results=12: [])
+
+    token = seeded_quiz["token"]
+    topic = seeded_quiz["topic"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = client.post(
+        "/youtube/search", headers=headers, json={"query": "normalization", "topic_id": topic.id}
+    )
+    assert response.status_code == 200
+
+    syllabus = client.get("/syllabus/me", headers=headers).json()
+    topic_status = next(t["status"] for s in syllabus["subjects"] for t in s["topics"] if t["id"] == topic.id)
+    assert topic_status == "in_progress"
+
+
+def test_search_route_ignores_topic_id_not_owned_by_student(client, seeded_quiz, monkeypatch):
+    stub = StubLLMService(json.dumps({"relevant": True, "reasoning": "Matches syllabus."}))
+    monkeypatch.setattr("app.api.routes.youtube.get_llm_service", lambda: stub)
+    monkeypatch.setattr("app.api.routes.youtube.search_videos", lambda query, max_results=12: [])
+
+    other_token = signup(client, email="other-searcher@example.com")
+    topic = seeded_quiz["topic"]  # owned by seeded_quiz's own student, not "other"
+
+    response = client.post(
+        "/youtube/search",
+        headers={"Authorization": f"Bearer {other_token}"},
+        json={"query": "normalization", "topic_id": topic.id},
+    )
+    assert response.status_code == 200  # silently ignored, not an error

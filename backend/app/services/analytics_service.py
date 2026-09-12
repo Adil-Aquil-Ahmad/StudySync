@@ -19,7 +19,12 @@ def get_student_analytics(db: Session, student_id: int) -> AnalyticsSummary:
             SyllabusTopic.title.label("topic_title"),
             Subject.name.label("subject_name"),
             func.count(QuestionResponse.id).label("answered_count"),
-            func.sum(case((QuestionResponse.is_correct.is_(True), 1), else_=0)).label("correct_count"),
+            func.sum(
+                func.coalesce(
+                    QuestionResponse.awarded_fraction,
+                    case((QuestionResponse.is_correct.is_(True), 1.0), else_=0.0),
+                )
+            ).label("correct_count"),
         )
         .join(Question, Question.topic_id == SyllabusTopic.id)
         .join(QuestionResponse, QuestionResponse.question_id == Question.id)
@@ -33,7 +38,7 @@ def get_student_analytics(db: Session, student_id: int) -> AnalyticsSummary:
     topics: list[TopicAnalytics] = []
     for row in rows:
         answered = row.answered_count
-        correct = row.correct_count or 0
+        correct = round(row.correct_count or 0.0, 1)
         accuracy = round((correct / answered * 100), 1) if answered else 0.0
 
         if answered < MIN_ANSWERED_FOR_CLASSIFICATION:

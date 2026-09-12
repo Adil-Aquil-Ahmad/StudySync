@@ -24,11 +24,17 @@ export interface SyllabusSummary {
   overall_completion_percent: number;
 }
 
+export interface GoalTopic {
+  id: number;
+  title: string;
+}
+
 export interface Goal {
   id: number;
   description: string;
   target_date: string;
   status: GoalStatus;
+  topics: GoalTopic[];
 }
 
 export async function getMySyllabus(): Promise<SyllabusSummary> {
@@ -46,7 +52,7 @@ export async function listMyGoals(): Promise<Goal[]> {
   return data;
 }
 
-export async function createGoal(description: string, target_date: string): Promise<Goal> {
-  const { data } = await client.post<Goal>("/goals", { description, target_date });
+export async function createGoal(description: string, target_date: string, topicIds: number[] = []): Promise<Goal> {
+  const { data } = await client.post<Goal>("/goals", { description, target_date, topic_ids: topicIds });
   return data;
 }

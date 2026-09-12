@@ -13,8 +13,10 @@ from app.schemas.youtube import (
     VideoSearchRequest,
     VideoSearchResponse,
 )
+from app.models.subject import Subject
 from app.services.context_builder import build_context
 from app.services.llm_service import get_llm_service
+from app.services.topic_progress_service import mark_topic_in_progress_if_new
 from app.services.youtube_service import (
     classify_topic_query,
     classify_video,
@@ -58,6 +60,14 @@ def search_topic(
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not reach YouTube: {exc}") from exc
 
+    if payload.topic_id is not None:
+        topic = db.get(SyllabusTopic, payload.topic_id)
+        if topic is not None:
+            subject = db.get(Subject, topic.subject_id)
+            if subject is not None and subject.student_id == current.id:
+                mark_topic_in_progress_if_new(db, current.id, payload.topic_id)
+                db.commit()
+
     return VideoSearchResponse(
         allowed=True, reasoning=gate["reasoning"], matched_subject=matched_subject, results=raw_results
     )
@@ -84,10 +94,14 @@ def check_video(
         raise HTTPException(status_code=503, detail=f"Could not reach YouTube: {exc}") from exc
 
     topic_hint = ""
+    owned_topic: SyllabusTopic | None = None
     if payload.topic_id is not None:
         topic = db.get(SyllabusTopic, payload.topic_id)
         if topic is not None:
             topic_hint = f"\nThe student is specifically checking this against the topic: {topic.title}."
+            subject = db.get(Subject, topic.subject_id)
+            if subject is not None and subject.student_id == current.id:
+                owned_topic = topic
 
     student_context = build_context(db, current.id)
     llm = get_llm_service()
@@ -108,6 +122,10 @@ def check_video(
         topic_id=payload.topic_id,
     )
     db.add(video_check)
+
+    if owned_topic is not None and result["classification"] == "relevant":
+        mark_topic_in_progress_if_new(db, current.id, owned_topic.id)
+
     db.commit()
     db.refresh(video_check)
 

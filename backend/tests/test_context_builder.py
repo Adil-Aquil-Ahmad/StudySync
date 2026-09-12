@@ -15,8 +15,8 @@ def _student_id(client, db_session, email):
     return token, student.id
 
 
-def test_context_includes_student_syllabus_and_no_data_placeholders(client, db_session, seeded_quiz):
-    token, student_id = _student_id(client, db_session, "context1@example.com")
+def test_context_includes_student_syllabus_and_no_data_placeholders(db_session, seeded_quiz):
+    student_id = seeded_quiz["student_id"]
 
     context = build_context(db_session, student_id)
 

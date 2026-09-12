@@ -52,6 +52,7 @@ def confirm_import(
     subject = (
         db.query(Subject)
         .filter(
+            Subject.student_id == current.id,
             Subject.course == enrollment.course,
             Subject.semester == enrollment.semester,
             Subject.code == payload.subject_code,
@@ -60,6 +61,7 @@ def confirm_import(
     )
     if subject is None:
         subject = Subject(
+            student_id=current.id,
             course=enrollment.course,
             semester=enrollment.semester,
             name=payload.subject_name,

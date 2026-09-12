@@ -50,9 +50,17 @@ def client(db_session):
 
 
 @pytest.fixture()
-def seeded_quiz(db_session):
-    """A subject with one topic and one quiz per question type (mcq, numerical, short_answer)."""
-    subject = Subject(course="B.Tech CSE", semester=4, name="Database Management Systems", code="DBMS")
+def seeded_quiz(client, db_session):
+    """A subject (owned by a signed-up student) with one topic and one quiz per
+    question type (mcq, numerical, short_answer)."""
+    from app.models.student import Student
+
+    token = signup(client)
+    owner = db_session.query(Student).filter(Student.email == "student@example.com").first()
+
+    subject = Subject(
+        student_id=owner.id, course="B.Tech CSE", semester=4, name="Database Management Systems", code="DBMS"
+    )
     db_session.add(subject)
     db_session.flush()
 
@@ -80,6 +88,8 @@ def seeded_quiz(db_session):
     db_session.commit()
 
     return {
+        "token": token,
+        "student_id": owner.id,
         "subject": subject,
         "topic": topic,
         "quiz": quiz,

@@ -46,7 +46,10 @@ export interface VideoSearchResponse {
   results: VideoSearchResultItem[];
 }
 
-export async function searchVideos(query: string): Promise<VideoSearchResponse> {
-  const { data } = await client.post<VideoSearchResponse>("/youtube/search", { query });
+export async function searchVideos(query: string, topicId?: number): Promise<VideoSearchResponse> {
+  const { data } = await client.post<VideoSearchResponse>("/youtube/search", {
+    query,
+    topic_id: topicId ?? null,
+  });
   return data;
 }

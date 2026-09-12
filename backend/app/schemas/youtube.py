@@ -21,6 +21,7 @@ class VideoCheckResult(BaseModel):
 
 class VideoSearchRequest(BaseModel):
     query: str
+    topic_id: int | None = None
 
 
 class VideoSearchResultItem(BaseModel):
