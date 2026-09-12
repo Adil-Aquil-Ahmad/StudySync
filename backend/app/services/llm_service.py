@@ -40,7 +40,7 @@ class AnthropicProvider(LLMService):
         client = self._require_client()
         response = client.messages.create(
             model=self._settings.llm_model,
-            max_tokens=1024,
+            max_tokens=2048,
             system=context,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -50,7 +50,7 @@ class AnthropicProvider(LLMService):
         client = self._require_client()
         response = client.messages.create(
             model=self._settings.llm_model,
-            max_tokens=1024,
+            max_tokens=2048,
             system=context,
             messages=messages,
         )
@@ -143,7 +143,7 @@ class GeminiProvider(LLMService):
         response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=context),
+            config=types.GenerateContentConfig(system_instruction=context, max_output_tokens=2048),
         )
         return response.text
 
@@ -160,7 +160,7 @@ class GeminiProvider(LLMService):
         response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=contents,
-            config=types.GenerateContentConfig(system_instruction=context),
+            config=types.GenerateContentConfig(system_instruction=context, max_output_tokens=2048),
         )
         return response.text
 
@@ -198,7 +198,7 @@ class GroqProvider(LLMService):
             json={
                 "model": self._settings.groq_model,
                 "messages": messages,
-                "max_tokens": 2048,
+                "max_tokens": 4096,
                 # the default groq_model (openai/gpt-oss-*) is a reasoning model that spends
                 # tokens on a hidden "reasoning" field before the real answer - low effort
                 # keeps that budget small so the actual content doesn't get truncated away.
