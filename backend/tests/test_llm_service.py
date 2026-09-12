@@ -92,3 +92,34 @@ def test_failover_applies_to_chat_and_extract_document_too():
 
     assert service.chat([{"role": "user", "content": "hi"}], "ctx") == "groq: chat"
     assert service.extract_document("prompt", b"bytes", "application/pdf") == "groq: document"
+
+
+def test_three_tier_chain_tries_second_gemini_key_before_groq():
+    """Mirrors get_llm_service()'s nested-failover wiring for two Gemini keys + Groq."""
+    gemini_1 = FakeProvider("gemini-1", fail=True)
+    gemini_2 = FakeProvider("gemini-2")
+    groq = FakeProvider("groq")
+    gemini_chain = FailoverLLMService(gemini_1, gemini_2, "gemini-1", "gemini-2")
+    service = FailoverLLMService(gemini_chain, groq, "gemini", "groq")
+
+    result = service.generate("hello", "ctx")
+
+    assert result == "gemini-2: hello"
+    assert gemini_1.calls == 1
+    assert gemini_2.calls == 1
+    assert groq.calls == 0
+
+
+def test_three_tier_chain_falls_back_to_groq_when_both_gemini_keys_fail():
+    gemini_1 = FakeProvider("gemini-1", fail=True)
+    gemini_2 = FakeProvider("gemini-2", fail=True)
+    groq = FakeProvider("groq")
+    gemini_chain = FailoverLLMService(gemini_1, gemini_2, "gemini-1", "gemini-2")
+    service = FailoverLLMService(gemini_chain, groq, "gemini", "groq")
+
+    result = service.generate("hello", "ctx")
+
+    assert result == "groq: hello"
+    assert gemini_1.calls == 1
+    assert gemini_2.calls == 1
+    assert groq.calls == 1

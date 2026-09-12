@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
+    gemini_api_key_2: str = ""
     llm_model: str = "gemini-3.6-flash"
 
     groq_api_key: str = ""

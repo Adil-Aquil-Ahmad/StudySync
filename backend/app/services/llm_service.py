@@ -88,15 +88,16 @@ class AnthropicProvider(LLMService):
 
 
 class GeminiProvider(LLMService):
-    def __init__(self) -> None:
+    def __init__(self, api_key: str | None = None) -> None:
         from app.core.config import get_settings
 
         self._settings = get_settings()
         self._client = None
-        if self._settings.gemini_api_key:
+        key = api_key if api_key is not None else self._settings.gemini_api_key
+        if key:
             from google import genai
 
-            self._client = genai.Client(api_key=self._settings.gemini_api_key)
+            self._client = genai.Client(api_key=key)
 
     def _require_client(self):
         if self._client is None:
@@ -273,10 +274,22 @@ def get_llm_service() -> LLMService:
     from app.core.config import get_settings
 
     settings = get_settings()
-    if settings.gemini_api_key and settings.groq_api_key:
-        return FailoverLLMService(GeminiProvider(), GroqProvider(), "gemini", "groq")
-    if settings.gemini_api_key:
-        return GeminiProvider()
+
+    gemini_provider: LLMService | None = None
+    if settings.gemini_api_key and settings.gemini_api_key_2:
+        gemini_provider = FailoverLLMService(
+            GeminiProvider(api_key=settings.gemini_api_key),
+            GeminiProvider(api_key=settings.gemini_api_key_2),
+            "gemini-1",
+            "gemini-2",
+        )
+    elif settings.gemini_api_key:
+        gemini_provider = GeminiProvider(api_key=settings.gemini_api_key)
+
+    if gemini_provider is not None and settings.groq_api_key:
+        return FailoverLLMService(gemini_provider, GroqProvider(), "gemini", "groq")
+    if gemini_provider is not None:
+        return gemini_provider
     if settings.groq_api_key:
         return GroqProvider()
     return AnthropicProvider()
