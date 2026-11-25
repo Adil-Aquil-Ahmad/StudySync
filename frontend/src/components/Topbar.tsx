@@ -33,7 +33,9 @@ export default function Topbar() {
           <p className="text-sm font-semibold text-slate-900">{profile?.name ?? "..."}</p>
           {enrollment && (
             <p className="text-xs text-slate-500">
-              {enrollment.course.split(" ").slice(-1)[0]} • Sem {enrollment.semester}
+              {enrollment.education_level === "school"
+                ? `Class ${enrollment.grade}`
+                : `${enrollment.course?.split(" ").slice(-1)[0] ?? "Course"} • Sem ${enrollment.semester}`}
             </p>
           )}
         </div>

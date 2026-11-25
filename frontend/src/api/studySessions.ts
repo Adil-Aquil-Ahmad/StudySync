@@ -1,6 +1,6 @@
 import client from "./client";
 
-export type StudySessionEventType = "video" | "quiz";
+export type StudySessionEventType = "video" | "quiz" | "pdf" | "book" | "mentor" | "paper";
 export type StudySessionStatus = "active" | "ended";
 
 export interface StudySessionEvent {
@@ -10,6 +10,15 @@ export interface StudySessionEvent {
   reference_id: string | null;
   score: number | null;
   duration_seconds: number;
+  /** Which chapter the time was spent on, resolved for display. */
+  topic_id: number | null;
+  topic_title: string | null;
+  subject_name: string | null;
+  paper_id: number | null;
+  paper_title: string | null;
+  paper_type: string | null;
+  /** null for non-paper work; false means this time earns no credit yet. */
+  has_answer_copy: boolean | null;
   created_at: string;
 }
 
@@ -19,12 +28,19 @@ export interface StudySession {
   ended_at: string | null;
   video_seconds: number;
   quiz_seconds: number;
+  reading_seconds: number;
+  mentor_seconds: number;
+  paper_seconds: number;
   idle_seconds: number;
   status: StudySessionStatus;
   events: StudySessionEvent[];
 }
 
 export interface LogEventPayload {
+  /** Which chapter this time was spent on, when the activity has one. */
+  topic_id?: number | null;
+  /** The question paper being solved, for 'paper' events. */
+  paper_id?: number | null;
   type: StudySessionEventType;
   title: string;
   reference_id?: string;

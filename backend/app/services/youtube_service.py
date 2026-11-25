@@ -154,3 +154,107 @@ Return STRICT JSON only, no markdown fences, no commentary:
         raise ValueError(f"Unexpected classification value: {result.get('classification')!r}")
 
     return result
+
+
+def build_search_query(
+    raw_query: str,
+    subject_name: str | None = None,
+    education_level: str | None = None,
+    grade: int | None = None,
+    course: str | None = None,
+) -> str:
+    """Widen a bare topic into a query YouTube can actually answer.
+
+    A chapter title alone ("Bela's Building of Fun") means nothing outside its book, so
+    searching it returns unrelated videos. Attaching the subject and the class pins the
+    search to the right syllabus and level. This enriched query is only sent to YouTube -
+    the student still sees the words they typed.
+    """
+    parts = [raw_query.strip()]
+    seen = raw_query.lower()
+
+    def add(value: str | None) -> None:
+        nonlocal seen
+        if not value:
+            return
+        value = value.strip()
+        # Skip anything already implied by what the student typed, so a query never
+        # turns into "Fractions Maths Maths Class 6 Class 6".
+        if not value or value.lower() in seen:
+            return
+        parts.append(value)
+        seen = f"{seen} {value.lower()}"
+
+    add(subject_name)
+    if education_level == "school" and grade:
+        add(f"Class {grade}")
+    elif course:
+        add(course)
+
+    return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic prefilters
+#
+# Classifying every result with the model costs one call per video - twelve per
+# search. Most results can be judged on words alone, so the model is reserved for
+# the handful that are genuinely ambiguous.
+# ---------------------------------------------------------------------------
+
+# Words too common to carry any signal about a topic.
+_STOPWORDS = {
+    "the", "a", "an", "and", "or", "of", "in", "on", "to", "for", "with", "class",
+    "chapter", "part", "full", "video", "lecture", "maths", "math", "science",
+    "introduction", "basics", "explained", "tutorial", "complete", "best", "easy",
+}
+
+# How many ambiguous videos are worth a model call. Beyond this the list is long
+# enough that the student will scroll past them anyway.
+MAX_VIDEOS_TO_CLASSIFY = 3
+
+
+def _terms(text: str) -> set[str]:
+    import re as _re
+
+    return {w for w in _re.findall(r"[a-z]+", (text or "").lower()) if w not in _STOPWORDS and len(w) > 2}
+
+
+def query_matches_syllabus(query: str, syllabus_terms: list[str]) -> bool:
+    """True when the query plainly names something in the student's syllabus.
+
+    A clear match needs no model call; anything less falls through to the model,
+    which is the only thing that can judge a near-miss.
+    """
+    wanted = _terms(query)
+    if not wanted:
+        return False
+    for entry in syllabus_terms:
+        entry_terms = _terms(entry)
+        if entry_terms and entry_terms <= wanted:
+            return True  # the query contains a whole syllabus entry
+        if entry_terms and len(wanted & entry_terms) >= 2:
+            return True  # two or more distinctive words in common
+    return False
+
+
+def rank_videos_by_relevance(videos: list[dict], query: str, syllabus_terms: list[str]) -> list[dict]:
+    """Order results by word overlap with the query and the student's syllabus."""
+    wanted = _terms(query) | {t for entry in syllabus_terms for t in _terms(entry)}
+
+    def score(video: dict) -> int:
+        haystack = _terms(f"{video.get('title', '')} {video.get('channel_title', '')}")
+        return len(haystack & wanted)
+
+    return sorted(videos, key=score, reverse=True)
+
+
+def split_for_classification(videos: list[dict], query: str, syllabus_terms: list[str]) -> tuple[list[dict], list[dict]]:
+    """Split results into the few worth a model call and the rest.
+
+    Returns (to_classify, rest). The rest keep their ranking and are shown without a
+    model verdict rather than being dropped - a low word overlap is weak evidence of
+    irrelevance, not proof of it.
+    """
+    ranked = rank_videos_by_relevance(videos, query, syllabus_terms)
+    return ranked[:MAX_VIDEOS_TO_CLASSIFY], ranked[MAX_VIDEOS_TO_CLASSIFY:]

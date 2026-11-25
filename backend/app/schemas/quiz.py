@@ -24,6 +24,9 @@ class QuizPublic(BaseModel):
     title: str
     type: QuizType
     questions: list[QuestionPublic]
+    difficulty_band: str | None = None
+    target_mix: dict[str, int] | None = None
+    difficulty_reason: str | None = None
 
 
 class QuizListItem(BaseModel):

@@ -32,7 +32,7 @@ class StubLLMService(LLMService):
         self.received_prompt = None
         self.received_mime_type = None
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         raise NotImplementedError
 
     def chat(self, messages, context: str) -> str:

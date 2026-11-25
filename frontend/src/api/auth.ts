@@ -1,13 +1,19 @@
 import client from "./client";
 
+export type EducationLevel = "school" | "university";
+
 export interface SignupPayload {
   name: string;
   email: string;
   password: string;
-  course: string;
-  year: number;
-  semester: number;
   academic_year: string;
+  education_level: EducationLevel;
+  /** school students (grades 6-12) */
+  grade?: number | null;
+  /** university students */
+  course?: string | null;
+  year?: number | null;
+  semester?: number | null;
 }
 
 export interface LoginPayload {

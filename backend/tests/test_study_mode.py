@@ -9,7 +9,7 @@ class StubLLMService(LLMService):
         self.extract_response = extract_response
         self.chat_response = chat_response
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         raise NotImplementedError
 
     def chat(self, messages, context: str) -> str:

@@ -25,6 +25,8 @@ from app.schemas.quiz import (
 from app.schemas.quiz_generation import QuizGenerateRequest
 from app.services.answer_grading_service import grade_pending_responses
 from app.services.llm_service import get_llm_service
+from app.core.config import get_settings
+from app.services.difficulty_service import plan_for_topic
 from app.services.quiz_generation_service import generate_quiz_questions
 from app.services.topic_progress_service import mark_topic_in_progress_if_new
 
@@ -47,16 +49,27 @@ def generate_quiz(
     if subject is None or subject.student_id != current.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
 
+    # Read the student's latest graded performance on this topic and set the mix:
+    # easier after a weak attempt, harder after a strong one (design doc §4.2.3).
+    plan = plan_for_topic(db, current.id, topic.id, topic.title, get_settings().quiz_question_count)
+
     llm = get_llm_service()
     try:
-        generated = generate_quiz_questions(llm, topic.title, topic.description or "")
+        generated = generate_quiz_questions(llm, topic.title, topic.description or "", plan.slots())
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Quiz generation is temporarily unavailable: {exc}",
         ) from exc
 
-    quiz = Quiz(subject_id=topic.subject_id, type="topic_test", title=f"{topic.title} Quiz")
+    quiz = Quiz(
+        subject_id=topic.subject_id,
+        type="topic_test",
+        title=f"{topic.title} Quiz",
+        difficulty_band=plan.band,
+        target_mix=plan.mix,
+        difficulty_reason=plan.reason,
+    )
     db.add(quiz)
     db.flush()
 
@@ -229,7 +242,7 @@ def submit_attempt(
     if quiz is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found")
 
-    questions_by_id = {q.id: q for q in quiz.questions}
+    answers_by_question_id = {a.question_id: a for a in payload.answers}
     attempt = QuizAttempt(student_id=current.id, quiz_id=quiz_id)
     db.add(attempt)
     db.flush()
@@ -239,22 +252,29 @@ def submit_attempt(
     graded_total = 0
     has_pending = False
 
-    for answer in payload.answers:
-        question = questions_by_id.get(answer.question_id)
-        if question is None:
-            continue
+    # Iterate every question in the quiz - not just the ones the student submitted an
+    # answer for - so a skipped question is scored as incorrect instead of being left
+    # out of both the numerator and denominator (which previously let one correct
+    # answer out of ten score 100%).
+    for question in quiz.questions:
+        submitted = answers_by_question_id.get(question.id)
+        student_answer = submitted.answer if submitted is not None else ""
+        time_taken_seconds = submitted.time_taken_seconds if submitted is not None else None
 
-        is_correct, pending_review = _score_answer(question, answer.answer)
+        if not student_answer.strip():
+            is_correct, pending_review = False, False
+        else:
+            is_correct, pending_review = _score_answer(question, student_answer)
         awarded_fraction = None if pending_review else (1.0 if is_correct else 0.0)
         db.add(
             QuestionResponse(
                 attempt_id=attempt.id,
                 question_id=question.id,
-                student_answer=answer.answer,
+                student_answer=student_answer,
                 is_correct=is_correct,
                 pending_review=pending_review,
                 awarded_fraction=awarded_fraction,
-                time_taken_seconds=answer.time_taken_seconds,
+                time_taken_seconds=time_taken_seconds,
             )
         )
 
@@ -269,7 +289,7 @@ def submit_attempt(
             ResponseResult(
                 question_id=question.id,
                 question_text=question.text,
-                student_answer=answer.answer,
+                student_answer=student_answer,
                 is_correct=is_correct,
                 correct_answer=None if pending_review else question.correct_answer,
                 awarded_fraction=awarded_fraction,

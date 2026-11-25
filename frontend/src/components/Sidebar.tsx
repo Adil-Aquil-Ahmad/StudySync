@@ -12,14 +12,20 @@ import {
   Youtube,
   Timer,
   Sparkles,
+  ClipboardList,
+  Library,
+  Scale,
 } from "lucide-react";
 import { useLogout } from "../hooks/useAuth";
 
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Home", icon: Home, dataTour: undefined },
   { to: "/syllabus", label: "Syllabus", icon: BookOpen, dataTour: "nav-syllabus" },
+  { to: "/books", label: "Books", icon: Library, dataTour: undefined },
   { to: "/quiz", label: "Quizzes", icon: FileText, dataTour: "nav-quiz" },
+  { to: "/question-papers", label: "Question Papers", icon: ClipboardList, dataTour: undefined },
   { to: "/analytics", label: "Analytics", icon: BarChart3, dataTour: undefined },
+  { to: "/comparison", label: "Comparison", icon: Scale, dataTour: undefined },
   { to: "/mentor", label: "AI Mentor", icon: MessageCircle, dataTour: "nav-mentor" },
   { to: "/study-mode", label: "Study Mode", icon: Sparkles, dataTour: undefined },
   { to: "/videos", label: "Videos", icon: Youtube, dataTour: "nav-videos" },

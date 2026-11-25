@@ -1,6 +1,72 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Timer, PlayCircle, FileText } from "lucide-react";
-import { listMyStudySessions, type StudySession, type StudySessionEvent } from "../api/studySessions";
+import {
+  listMyStudySessions,
+  type StudySession,
+  type StudySessionEvent,
+  type StudySessionEventType,
+} from "../api/studySessions";
+
+
+/** Which event types feed each tile. Reading covers both PDFs and book chapters. */
+type BucketKey = "video" | "quiz" | "reading" | "mentor" | "paper" | "idle";
+
+const BUCKETS: {
+  key: BucketKey;
+  label: string;
+  types: StudySessionEventType[];
+  seconds: (s: StudySession) => number;
+  tint: string;
+  strong: string;
+  soft: string;
+}[] = [
+  { key: "video", label: "Watching", types: ["video"], seconds: (s) => s.video_seconds,
+    tint: "bg-blue-50", strong: "text-blue-700", soft: "text-blue-500" },
+  { key: "quiz", label: "Quizzes", types: ["quiz"], seconds: (s) => s.quiz_seconds,
+    tint: "bg-violet-50", strong: "text-violet-700", soft: "text-violet-500" },
+  { key: "reading", label: "Reading", types: ["pdf", "book"], seconds: (s) => s.reading_seconds,
+    tint: "bg-emerald-50", strong: "text-emerald-700", soft: "text-emerald-500" },
+  { key: "mentor", label: "AI Mentor", types: ["mentor"], seconds: (s) => s.mentor_seconds,
+    tint: "bg-amber-50", strong: "text-amber-700", soft: "text-amber-500" },
+  { key: "paper", label: "Papers", types: ["paper"], seconds: (s) => s.paper_seconds,
+    tint: "bg-rose-50", strong: "text-rose-700", soft: "text-rose-500" },
+  { key: "idle", label: "Idle", types: [], seconds: (s) => s.idle_seconds,
+    tint: "bg-slate-50", strong: "text-slate-600", soft: "text-slate-400" },
+];
+
+/**
+ * Time per chapter for one activity, largest first. This is what shows a parent that
+ * a child has spent four hours on one chapter and none on the rest.
+ */
+/** "half_yearly" reads badly in a list; show it the way a school would write it. */
+function formatPaperType(type: string): string {
+  return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function chapterBreakdown(session: StudySession, key: BucketKey): { label: string; seconds: number }[] {
+  const bucket = BUCKETS.find((b) => b.key === key);
+  if (!bucket || bucket.types.length === 0) return [];
+
+  const totals = new Map<string, number>();
+  for (const event of session.events) {
+    if (!bucket.types.includes(event.type)) continue;
+    // Paper work is identified by the paper itself; everything else by chapter.
+    const label = event.paper_title
+      ? `${event.paper_title}${event.paper_type ? ` (${formatPaperType(event.paper_type)})` : ""}${
+          event.has_answer_copy === false ? "  -  no answer copy, not counted" : ""
+        }`
+      : event.topic_title
+        ? event.subject_name
+          ? `${event.subject_name} - ${event.topic_title}`
+          : event.topic_title
+        : "No chapter recorded";
+    totals.set(label, (totals.get(label) ?? 0) + event.duration_seconds);
+  }
+  return [...totals.entries()]
+    .map(([label, seconds]) => ({ label, seconds }))
+    .sort((a, b) => b.seconds - a.seconds);
+}
 
 function formatDuration(totalSeconds: number): string {
   const hours = Math.floor(totalSeconds / 3600);
@@ -46,7 +112,14 @@ function EventRow({ event }: { event: StudySessionEvent }) {
 }
 
 function SessionCard({ session }: { session: StudySession }) {
-  const totalSeconds = session.video_seconds + session.quiz_seconds + session.idle_seconds;
+  const totalSeconds =
+    session.video_seconds +
+    session.quiz_seconds +
+    session.reading_seconds +
+    session.mentor_seconds +
+    session.idle_seconds;
+  const [openBucket, setOpenBucket] = useState<BucketKey | null>(null);
+
   return (
     <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
       <div className="mb-3 flex items-center justify-between">
@@ -65,20 +138,69 @@ function SessionCard({ session }: { session: StudySession }) {
         </span>
       </div>
 
-      <div className="mb-3 grid grid-cols-3 gap-2 text-center text-xs">
-        <div className="rounded-lg bg-blue-50 py-2">
-          <p className="font-semibold text-blue-700">{formatDuration(session.video_seconds)}</p>
-          <p className="text-blue-500">Watching</p>
-        </div>
-        <div className="rounded-lg bg-violet-50 py-2">
-          <p className="font-semibold text-violet-700">{formatDuration(session.quiz_seconds)}</p>
-          <p className="text-violet-500">Quizzes</p>
-        </div>
-        <div className="rounded-lg bg-slate-100 py-2">
-          <p className="font-semibold text-slate-600">{formatDuration(session.idle_seconds)}</p>
-          <p className="text-slate-400">Idle</p>
-        </div>
+      <div className="mb-3 grid grid-cols-6 gap-2 text-center text-xs">
+        {BUCKETS.map((bucket) => {
+          const seconds = bucket.seconds(session);
+          const isOpen = openBucket === bucket.key;
+          return (
+            <button
+              key={bucket.key}
+              type="button"
+              onClick={() => setOpenBucket(isOpen ? null : bucket.key)}
+              disabled={bucket.key === "idle"}
+              className={`rounded-lg px-2 py-2 transition ${bucket.tint} ${
+                isOpen ? "ring-2 ring-offset-1 ring-slate-300" : ""
+              } ${bucket.key === "idle" ? "cursor-default" : "hover:brightness-95"}`}
+              title={bucket.key === "idle" ? undefined : `Show which chapters this time went to`}
+            >
+              <p className={`font-semibold ${bucket.strong}`}>{formatDuration(seconds)}</p>
+              <p className={bucket.soft}>{bucket.label}</p>
+            </button>
+          );
+        })}
       </div>
+
+      {openBucket && (
+        <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <p className="mb-2 text-xs font-semibold text-slate-700">
+            {BUCKETS.find((b) => b.key === openBucket)?.label} by chapter
+          </p>
+          {(() => {
+            const breakdown = chapterBreakdown(session, openBucket);
+            if (breakdown.length === 0) {
+              return <p className="text-xs text-slate-500">Nothing logged for this activity yet.</p>;
+            }
+            const longest = breakdown[0].seconds;
+            return (
+              <ul className="space-y-1.5">
+                {breakdown.map((row) => (
+                  <li key={row.label} className="text-xs">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span
+                        className={`truncate ${
+                          row.label.includes("no answer copy") ? "text-rose-600" : "text-slate-700"
+                        }`}
+                      >
+                        {row.label}
+                      </span>
+                      <span className="shrink-0 font-medium text-slate-900">
+                        {formatDuration(row.seconds)}
+                      </span>
+                    </div>
+                    {/* A bar makes "stuck on one chapter" visible at a glance. */}
+                    <div className="mt-0.5 h-1 rounded bg-slate-200">
+                      <div
+                        className="h-1 rounded bg-indigo-500"
+                        style={{ width: `${Math.max(4, (row.seconds / longest) * 100)}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
+        </div>
+      )}
 
       {session.events.length > 0 ? (
         <ul className="space-y-1.5">

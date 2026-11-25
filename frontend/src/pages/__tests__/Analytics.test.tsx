@@ -30,6 +30,7 @@ describe("Analytics", () => {
       topics: [],
       weak_topics: [],
       strong_topics: [],
+      recent_papers: [],
     });
 
     renderAnalytics();
@@ -71,6 +72,7 @@ describe("Analytics", () => {
         },
       ],
       strong_topics: [],
+      recent_papers: [],
     });
 
     renderAnalytics();

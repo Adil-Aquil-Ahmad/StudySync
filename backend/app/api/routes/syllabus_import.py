@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_student
@@ -31,7 +32,7 @@ async def preview_import(
     llm = get_llm_service()
 
     try:
-        return extract_syllabus_from_file(llm, file_bytes, file.content_type)
+        return await run_in_threadpool(extract_syllabus_from_file, llm, file_bytes, file.content_type)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except Exception as exc:

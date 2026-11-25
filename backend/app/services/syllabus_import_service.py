@@ -1,7 +1,13 @@
 import json
 import re
 
-from app.schemas.syllabus_import import ExtractedSyllabus
+from app.schemas.syllabus_import import ExtractedModule, ExtractedSyllabus, ExtractedTopic
+from app.services.document_extraction_service import (
+    extract_pdf,
+    guess_subject_name,
+    parse_syllabus_modules,
+    topics_from_module_lines,
+)
 from app.services.llm_service import LLMService
 
 EXTRACTION_PROMPT = """You are extracting a structured course syllabus from the attached document (PDF or image).
@@ -41,7 +47,46 @@ def _strip_code_fences(text: str) -> str:
     return text
 
 
+def _subject_code_from(name: str) -> str:
+    """A short code from the subject name, e.g. "Computer Networks" -> "CN"."""
+    words = [w for w in re.findall(r"[A-Za-z]+", name) if len(w) > 2]
+    if not words:
+        return "SUB"
+    if len(words) == 1:
+        return words[0][:4].upper()
+    return "".join(w[0] for w in words[:4]).upper()
+
+
 def extract_syllabus_from_file(llm: LLMService, file_bytes: bytes, mime_type: str) -> ExtractedSyllabus:
+    """Read a syllabus into subject, modules and topics.
+
+    A digital PDF carries its module headings as real text, so the structure is parsed
+    rather than inferred - no model call and no vision needed. Scans still go to the
+    model, which is the only thing that can read them.
+
+    The student reviews and edits the result before it is saved, so a parse that splits
+    topics more finely than a model would is corrected in one screen.
+    """
+    if mime_type == "application/pdf":
+        extraction = extract_pdf(file_bytes)
+        if extraction.has_text_layer:
+            modules = parse_syllabus_modules(extraction.page_texts)
+            built = [
+                ExtractedModule(
+                    module_name=module["module_name"],
+                    topics=[ExtractedTopic(title=t) for t in topics_from_module_lines(module["lines"])],
+                )
+                for module in modules
+            ]
+            built = [m for m in built if m.topics]
+            if built:
+                name = guess_subject_name(extraction.page_texts) or "Imported Syllabus"
+                return ExtractedSyllabus(
+                    subject_name=name,
+                    subject_code=_subject_code_from(name),
+                    modules=built,
+                )
+
     raw = llm.extract_document(EXTRACTION_PROMPT, file_bytes, mime_type)
     cleaned = _strip_code_fences(raw)
     try:

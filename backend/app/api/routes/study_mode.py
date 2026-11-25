@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_student
@@ -6,6 +7,7 @@ from app.core.database import get_db
 from app.models.student import Student
 from app.models.study_document import StudyDocument
 from app.schemas.study_document import ExplainRequest, ExplainResponse, StudyDocumentPublic
+from app.services import rag_service
 from app.services.llm_service import get_llm_service
 from app.services.study_mode_service import explain_selection, extract_pages
 
@@ -17,6 +19,7 @@ ALLOWED_MIME_TYPES = {"application/pdf"}
 @router.post("", response_model=StudyDocumentPublic, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     file: UploadFile,
+    background_tasks: BackgroundTasks,
     current: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ) -> StudyDocument:
@@ -26,7 +29,7 @@ async def upload_document(
     file_bytes = await file.read()
     llm = get_llm_service()
     try:
-        pages = extract_pages(llm, file_bytes, file.content_type)
+        pages = await run_in_threadpool(extract_pages, llm, file_bytes, file.content_type)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
@@ -43,6 +46,7 @@ async def upload_document(
     )
     db.add(document)
     db.commit()
+    rag_service.refresh_after_upload(db, current.id, background_tasks)
     db.refresh(document)
     return document
 

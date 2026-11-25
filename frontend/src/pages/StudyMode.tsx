@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import axios from "axios";
 import { GraduationCap, Loader2, Send, Upload } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import workerSrc from "pdfjs-dist/build/pdf.worker.mjs?url";
+import Markdown from "../components/Markdown";
+import "../pdfSetup";
+import { useActivityCredit } from "../hooks/useActivityCredit";
+import { getDocument, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
 import {
   explainSelection,
@@ -13,8 +14,6 @@ import {
   type StudyDocument,
 } from "../api/studyMode";
 
-GlobalWorkerOptions.workerSrc = workerSrc;
-
 interface SelectionRect {
   top: number;
   left: number;
@@ -22,6 +21,7 @@ interface SelectionRect {
 
 export default function StudyMode() {
   const [document, setDocument] = useState<StudyDocument | null>(null);
+
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -33,6 +33,13 @@ export default function StudyMode() {
   const [answer, setAnswer] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState("");
   const [explainError, setExplainError] = useState<string | null>(null);
+
+  // Reading an uploaded document is study time too; without this it lands in idle.
+  useActivityCredit({
+    active: pdfDoc !== null,
+    type: "pdf",
+    title: document?.filename ?? "Study document",
+  });
 
   const pageContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -247,7 +254,7 @@ export default function StudyMode() {
               >
                 {message.role === "assistant" ? (
                   <div className="prose prose-sm prose-slate max-w-none prose-p:my-2 prose-headings:mt-3 prose-headings:mb-1 prose-hr:my-3">
-                    <ReactMarkdown>{message.content}</ReactMarkdown>
+                    <Markdown>{message.content}</Markdown>
                   </div>
                 ) : i === 0 ? (
                   `"${selectedText}"`

@@ -104,3 +104,134 @@ def test_partial_credit_weights_topic_accuracy_same_as_quiz_score(client, db_ses
     # 4 full-credit + 1 at 0.8 = 4.8 / 5 = 96%, not 4/5 = 80% (which a binary count would give)
     assert summary.topics[0].correct_count == 4.8
     assert summary.topics[0].accuracy_percent == 96.0
+
+
+# ---------------- question papers feed analytics ----------------
+
+
+def _marked_paper(db_session, student_id, subject, topic, score_percent, title="Maths Mid Term"):
+    """A paper covering `topic`, marked at the given percentage."""
+    from datetime import datetime, timezone
+
+    from app.models.paper_submission import PaperSubmission
+    from app.models.question_paper import QuestionPaper
+
+    paper = QuestionPaper(subject_id=subject.id, paper_type="midterm", source="generated",
+                          title=title, total_marks=100)
+    paper.topics = [topic]
+    db_session.add(paper)
+    db_session.flush()
+    submission = PaperSubmission(
+        paper_id=paper.id, student_id=student_id,
+        score_percent=score_percent, awarded_marks=score_percent, total_marks=100,
+        marked_by="ai", marked_at=datetime.now(timezone.utc),
+    )
+    db_session.add(submission)
+    db_session.commit()
+    return paper, submission
+
+
+def test_a_weak_paper_marks_its_chapters_weak(client, db_session, seeded_quiz):
+    from app.services.analytics_service import get_student_analytics
+
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 45.0)
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    weak = {t.topic_id: t for t in summary.weak_topics}
+    assert seeded_quiz["topic"].id in weak, "a 45% paper must flag its chapters"
+    assert "45%" in (weak[seeded_quiz["topic"].id].weak_from_paper or "")
+
+
+def test_a_strong_paper_does_not_flag_anything(client, db_session, seeded_quiz):
+    from app.services.analytics_service import get_student_analytics
+
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 85.0)
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    assert all(t.weak_from_paper is None for t in summary.topics)
+
+
+def test_exactly_sixty_percent_is_not_weak(client, db_session, seeded_quiz):
+    """The threshold is 'below 60', matching the quiz rule."""
+    from app.services.analytics_service import get_student_analytics
+
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 60.0)
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    assert all(t.weak_from_paper is None for t in summary.topics)
+
+
+def test_the_most_recent_paper_has_the_final_say(client, db_session, seeded_quiz):
+    import time
+
+    from app.services.analytics_service import get_student_analytics
+
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 40.0, title="Older Paper")
+    time.sleep(0.01)
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 90.0, title="Newer Paper")
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    weak_ids = {t.topic_id for t in summary.weak_topics}
+    assert seeded_quiz["topic"].id not in weak_ids, "a later strong paper supersedes an earlier weak one"
+
+
+def test_recent_paper_scores_are_reported(client, db_session, seeded_quiz):
+    from app.services.analytics_service import get_student_analytics
+
+    _marked_paper(db_session, seeded_quiz["student_id"], seeded_quiz["subject"],
+                  seeded_quiz["topic"], 72.0, title="Maths End Term")
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    assert len(summary.recent_papers) == 1
+    recent = summary.recent_papers[0]
+    assert recent.paper_title == "Maths End Term"
+    assert recent.score_percent == 72.0
+    assert recent.marked_by == "ai"
+
+
+def test_unmarked_submissions_are_not_reported_as_scores(client, db_session, seeded_quiz):
+    from app.models.paper_submission import PaperSubmission
+    from app.models.question_paper import QuestionPaper
+    from app.services.analytics_service import get_student_analytics
+
+    paper = QuestionPaper(subject_id=seeded_quiz["subject"].id, paper_type="midterm",
+                          source="generated", title="Unmarked", total_marks=50)
+    db_session.add(paper)
+    db_session.flush()
+    db_session.add(PaperSubmission(paper_id=paper.id, student_id=seeded_quiz["student_id"]))
+    db_session.commit()
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    assert summary.recent_papers == [], "an unmarked attempt has no score to show"
+
+
+def test_a_paper_with_no_recorded_chapters_flags_the_whole_subject(client, db_session, seeded_quiz):
+    """Papers generated before chapter scoping existed record no chapters. A bad result
+    must still surface rather than silently flagging nothing."""
+    from datetime import datetime, timezone
+
+    from app.models.paper_submission import PaperSubmission
+    from app.models.question_paper import QuestionPaper
+    from app.services.analytics_service import get_student_analytics
+
+    paper = QuestionPaper(subject_id=seeded_quiz["subject"].id, paper_type="midterm",
+                          source="generated", title="Legacy Paper", total_marks=60)
+    db_session.add(paper)
+    db_session.flush()
+    assert paper.topics == [], "this paper deliberately has no chapter links"
+    db_session.add(PaperSubmission(
+        paper_id=paper.id, student_id=seeded_quiz["student_id"],
+        score_percent=35.0, awarded_marks=21, total_marks=60,
+        marked_by="ai", marked_at=datetime.now(timezone.utc),
+    ))
+    db_session.commit()
+
+    summary = get_student_analytics(db_session, seeded_quiz["student_id"])
+    weak_ids = {t.topic_id for t in summary.weak_topics}
+    assert seeded_quiz["topic"].id in weak_ids
+    flagged = next(t for t in summary.weak_topics if t.topic_id == seeded_quiz["topic"].id)
+    assert "35%" in (flagged.weak_from_paper or "")

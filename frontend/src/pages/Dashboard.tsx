@@ -75,6 +75,7 @@ export default function Dashboard() {
   const todaysPlan = allTopics.filter((t) => t.status !== "completed").slice(0, 3);
   const weakTopics = analytics.data?.weak_topics ?? [];
   const recentAttempt = attempts.data?.[0];
+  const recentPaper = analytics.data?.recent_papers?.[0];
 
   async function handleStartStudySession() {
     try {
@@ -150,7 +151,7 @@ export default function Dashboard() {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50">
               <BarChart3 className="h-4 w-4 text-emerald-600" />
             </div>
-            <h2 className="text-sm font-semibold text-slate-800">Recent Quiz Score</h2>
+            <h2 className="text-sm font-semibold text-slate-800">Recent Scores</h2>
           </div>
           {recentAttempt ? (
             <>
@@ -159,6 +160,26 @@ export default function Dashboard() {
             </>
           ) : (
             <p className="text-sm text-slate-500">No quizzes taken yet</p>
+          )}
+          {recentPaper && (
+            <div className="mt-3 border-t border-slate-100 pt-2">
+              <p
+                className={`text-xl font-bold ${
+                  recentPaper.score_percent < 60 ? "text-rose-600" : "text-emerald-600"
+                }`}
+              >
+                {recentPaper.score_percent}%
+              </p>
+              <p className="truncate text-xs text-slate-500">
+                {recentPaper.paper_title}
+                {recentPaper.awarded_marks != null && recentPaper.total_marks != null && (
+                  <span className="text-slate-400">
+                    {" "}
+                    &middot; {recentPaper.awarded_marks}/{recentPaper.total_marks}
+                  </span>
+                )}
+              </p>
+            </div>
           )}
           <Link to="/analytics" className="mt-3 flex items-center gap-1 text-xs font-medium text-indigo-600">
             View Performance <ArrowRight className="h-3 w-3" />
@@ -237,7 +258,12 @@ export default function Dashboard() {
             <ul className="space-y-3">
               {weakTopics.map((t) => (
                 <li key={t.topic_id} className="flex items-center gap-3">
-                  <span className="w-28 truncate text-sm text-slate-600">{t.topic_title}</span>
+                  <span className="w-28 truncate text-sm text-slate-600" title={t.weak_from_paper ?? undefined}>
+                    {t.topic_title}
+                    {t.weak_from_paper && (
+                      <span className="block truncate text-[10px] text-rose-500">{t.weak_from_paper}</span>
+                    )}
+                  </span>
                   <div className="h-2 flex-1 rounded-full bg-slate-100">
                     <div
                       className={`h-2 rounded-full ${t.accuracy_percent < 50 ? "bg-red-500" : "bg-amber-500"}`}

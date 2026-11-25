@@ -193,8 +193,10 @@ function VideoSearch() {
             <div className="mb-4 aspect-video w-full overflow-hidden rounded-2xl bg-slate-900">
               <iframe
                 className="h-full w-full"
-                src={`https://www.youtube.com/embed/${activeVideoId}`}
+                src={`https://www.youtube-nocookie.com/embed/${activeVideoId}`}
                 title="Selected video"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allowFullScreen
               />
             </div>
@@ -330,8 +332,10 @@ function VideoUrlCheck() {
                 <div className="aspect-video w-48 shrink-0 overflow-hidden rounded-lg bg-slate-900">
                   <iframe
                     className="h-full w-full"
-                    src={`https://www.youtube.com/embed/${result.video_id}`}
+                    src={`https://www.youtube-nocookie.com/embed/${result.video_id}`}
                     title={result.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerPolicy="strict-origin-when-cross-origin"
                     allowFullScreen
                   />
                 </div>

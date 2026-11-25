@@ -8,7 +8,7 @@ class FakeLLMService(LLMService):
         self.received_context = None
         self.received_messages = None
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         return self.reply
 
     def chat(self, messages, context: str) -> str:
@@ -24,7 +24,7 @@ class FakeLLMService(LLMService):
 
 
 class FailingLLMService(LLMService):
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
 
     def chat(self, messages, context: str) -> str:
@@ -83,3 +83,45 @@ def test_send_message_without_llm_available_returns_503_and_rolls_back(client, d
     # the user message must not have been persisted since the LLM call failed
     response = client.get("/mentor/messages/me", headers=headers)
     assert response.json()["messages"] == []
+
+
+def test_a_maths_question_reaches_the_model_with_a_computed_answer(client, db_session, monkeypatch):
+    """SymPy does the arithmetic; the model only explains it."""
+    from tests.conftest import signup
+
+    token = signup(client, email="mathmentor@example.com")
+    captured = {}
+
+    class StubLLM:
+        def chat(self, messages, context):
+            captured["context"] = context
+            return "Here is the working."
+
+    monkeypatch.setattr("app.api.routes.mentor.get_llm_service", lambda: StubLLM())
+
+    response = client.post(
+        "/mentor/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"content": "differentiate x^3 + 2x"},
+    )
+    assert response.status_code == 201, response.text
+    assert "VERIFIED CALCULATION" in captured["context"]
+    assert "3*x**2 + 2" in captured["context"]
+
+
+def test_a_non_maths_question_adds_no_calculation(client, monkeypatch):
+    from tests.conftest import signup
+
+    token = signup(client, email="nomath@example.com")
+    captured = {}
+
+    class StubLLM:
+        def chat(self, messages, context):
+            captured["context"] = context
+            return "ok"
+
+    monkeypatch.setattr("app.api.routes.mentor.get_llm_service", lambda: StubLLM())
+    client.post("/mentor/messages", headers={"Authorization": f"Bearer {token}"},
+                json={"content": "what is a deadlock?"})
+
+    assert "VERIFIED CALCULATION" not in captured["context"]

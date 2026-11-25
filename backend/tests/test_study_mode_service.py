@@ -15,7 +15,7 @@ class StubLLMService(LLMService):
         self.chat_response = chat_response
         self.received_messages = None
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         raise NotImplementedError
 
     def chat(self, messages, context: str) -> str:

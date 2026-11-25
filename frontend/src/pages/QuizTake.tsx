@@ -125,6 +125,16 @@ export default function QuizTake() {
   return (
     <div className="mx-auto max-w-2xl p-8">
       <h1 className="mb-4 text-2xl font-bold text-slate-900">{quiz.title}</h1>
+      {quiz.difficulty_reason && (
+        <div className="-mt-2 mb-4 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+          <p>{quiz.difficulty_reason}</p>
+          {quiz.target_mix && (
+            <p className="mt-0.5 text-xs text-indigo-700">
+              {quiz.target_mix.easy} easy · {quiz.target_mix.medium} medium · {quiz.target_mix.hard} hard
+            </p>
+          )}
+        </div>
+      )}
       <form
         className="space-y-4"
         onSubmit={(e) => {

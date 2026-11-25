@@ -16,12 +16,35 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     gemini_api_key_2: str = ""
+    gemini_api_key_3: str = ""
     llm_model: str = "gemini-3.6-flash"
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
 
     youtube_api_key: str = ""
+
+    # Local, offline inference. When set, it is preferred over any cloud provider.
+    local_llm_base_url: str = ""
+    local_llm_model: str = ""
+    prefer_local_llm: bool = True
+
+    # CPU inference pays for every token in wall-clock time, so the sizes that drive
+    # prompt length and output length are configurable per machine rather than fixed.
+    # Defaults here are tuned for a ~2-3B model on CPU; raise them on better hardware.
+    chapter_context_chars: int = 3000
+    max_chapters_in_context: int = 2
+    quiz_question_count: int = 5
+
+    # Retrieval (RAG) over the student's own material. Keyword (BM25) scoring always
+    # runs; embeddings are added when a provider is available. "auto" picks the local
+    # server when one is configured and preferred, else Gemini, else keyword-only.
+    embedding_provider: str = "auto"  # auto | local | gemini | none
+    embedding_model: str = ""  # default: nomic-embed-text (local), gemini-embedding-001
+    rag_top_k: int = 4
+    rag_chunk_chars: int = 1200
+    rag_chunk_overlap: int = 200
+    rag_context_chars: int = 5000
 
     cors_origins: list[str] = ["http://localhost:5173"]
 

@@ -32,9 +32,12 @@ class VideoSearchResultItem(BaseModel):
 
 
 class VideoSearchResponse(BaseModel):
+    # The query actually sent to YouTube after adding subject/class context.
+    # Returned for transparency and debugging; the UI keeps showing what was typed.
     allowed: bool
     reasoning: str
-    matched_subject: str | None = None
+    matched_subject: str | None
+    search_query: str | None = None
     results: list[VideoSearchResultItem]
 
 

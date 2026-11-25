@@ -2,13 +2,15 @@ import { useEffect, useState, type ChangeEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { GraduationCap } from "lucide-react";
-import { signup } from "../api/auth";
+import { signup, type EducationLevel } from "../api/auth";
+import { GRADES } from "../api/books";
 import { storeTokens } from "../hooks/useAuth";
 import { useOnboardingTour } from "../contexts/OnboardingTourContext";
 
 export default function Signup() {
   const navigate = useNavigate();
   const tour = useOnboardingTour();
+  const [level, setLevel] = useState<EducationLevel>("university");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -16,6 +18,7 @@ export default function Signup() {
     course: "",
     year: 1,
     semester: 1,
+    grade: 8,
     academic_year: "",
   });
 
@@ -33,8 +36,11 @@ export default function Signup() {
     },
   });
 
-  const update = (key: keyof typeof form) => (e: ChangeEvent<HTMLInputElement>) => {
-    const value = key === "year" || key === "semester" ? Number(e.target.value) : e.target.value;
+  const update =
+    (key: keyof typeof form) =>
+    (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    const numeric = key === "year" || key === "semester" || key === "grade";
+    const value = numeric ? Number(e.target.value) : e.target.value;
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -45,7 +51,27 @@ export default function Signup() {
         className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-100 bg-white p-8 shadow-xl"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate(form);
+          mutation.mutate(
+            level === "school"
+              ? {
+                  name: form.name,
+                  email: form.email,
+                  password: form.password,
+                  academic_year: form.academic_year,
+                  education_level: "school",
+                  grade: form.grade,
+                }
+              : {
+                  name: form.name,
+                  email: form.email,
+                  password: form.password,
+                  academic_year: form.academic_year,
+                  education_level: "university",
+                  course: form.course,
+                  year: form.year,
+                  semester: form.semester,
+                },
+          );
         }}
       >
         <div className="mb-2 flex items-center justify-center gap-2">
@@ -55,6 +81,27 @@ export default function Signup() {
           </span>
         </div>
         <h1 className="text-center text-xl font-semibold text-slate-900">Create account</h1>
+
+        <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-sm font-semibold">
+          <button
+            type="button"
+            onClick={() => setLevel("school")}
+            className={`flex-1 rounded-md px-3 py-1.5 ${
+              level === "school" ? "bg-indigo-600 text-white" : "text-slate-600"
+            }`}
+          >
+            School (6-12)
+          </button>
+          <button
+            type="button"
+            onClick={() => setLevel("university")}
+            className={`flex-1 rounded-md px-3 py-1.5 ${
+              level === "university" ? "bg-indigo-600 text-white" : "text-slate-600"
+            }`}
+          >
+            University
+          </button>
+        </div>
         <input
           id="signup-name"
           name="name"
@@ -88,6 +135,28 @@ export default function Signup() {
           minLength={8}
           required
         />
+        {level === "school" ? (
+          <div>
+            <label htmlFor="signup-grade" className="mb-1 block text-xs font-medium text-slate-500">
+              Class
+            </label>
+            <select
+              id="signup-grade"
+              name="grade"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              value={form.grade}
+              onChange={update("grade")}
+              required
+            >
+              {GRADES.map((g) => (
+                <option key={g} value={g}>
+                  Class {g}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <>
         <input
           id="signup-course"
           name="course"
@@ -95,7 +164,7 @@ export default function Signup() {
           placeholder="Course (e.g. B.Tech CSE)"
           value={form.course}
           onChange={update("course")}
-          required
+          required={level === "university"}
         />
         <div className="flex gap-2">
           <div className="w-1/2">
@@ -111,7 +180,7 @@ export default function Signup() {
               placeholder="e.g. 2"
               value={form.year}
               onChange={update("year")}
-              required
+              required={level === "university"}
             />
           </div>
           <div className="w-1/2">
@@ -127,10 +196,12 @@ export default function Signup() {
               placeholder="e.g. 4"
               value={form.semester}
               onChange={update("semester")}
-              required
+              required={level === "university"}
             />
           </div>
         </div>
+          </>
+        )}
         <input
           id="signup-academic-year"
           name="academic_year"

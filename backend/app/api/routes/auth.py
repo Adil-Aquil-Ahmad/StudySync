@@ -25,6 +25,8 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> TokenRespon
     student = Student(name=payload.name, email=payload.email, password_hash=hash_password(payload.password))
     student.enrollments.append(
         StudentEnrollment(
+            education_level=payload.education_level,
+            grade=payload.grade,
             course=payload.course,
             year=payload.year,
             semester=payload.semester,

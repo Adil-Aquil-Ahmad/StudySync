@@ -9,7 +9,7 @@ class FakeProvider(LLMService):
         self.fail = fail
         self.calls = 0
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         self.calls += 1
         if self.fail:
             raise RuntimeError(f"{self.name} is out of quota")

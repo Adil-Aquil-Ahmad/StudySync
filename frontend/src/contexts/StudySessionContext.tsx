@@ -9,13 +9,49 @@ interface StudySessionContextValue {
   logActivity: (payload: LogEventPayload) => void;
 }
 
-const StudySessionContext = createContext<StudySessionContextValue | null>(null);
+export const StudySessionContext = createContext<StudySessionContextValue | null>(null);
 
 export function StudySessionProvider({ children }: { children: ReactNode }) {
   const [isActive, setIsActive] = useState(false);
+
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const sessionIdRef = useRef<number | null>(null);
   const endingRef = useRef(false);
+  // A session the lock started itself must not become a reason to stay locked,
+  // or meeting the daily goal would never release the screen.
+  const autoStartedRef = useRef(false);
+
+  // In the desktop shell a study session holds the screen for its duration, so the
+  // focus timer cannot run while the student is in another app.
+  useEffect(() => {
+    window.studyLock?.setSessionActive?.(isActive && !autoStartedRef.current);
+  }, [isActive]);
+
+  // Read through refs so the lock handler below, registered once, always sees
+  // current values rather than the ones captured on first render.
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const startRef = useRef<() => Promise<void>>(async () => {});
+  const finishRef = useRef<() => Promise<void>>(async () => {});
+
+  // When the shell locks the screen - because the daily goal is unmet - the session
+  // should already be running. Otherwise the student stares at a locked machine while
+  // nothing counts towards the goal that would unlock it.
+  useEffect(() => {
+    const bridge = window.studyLock;
+    if (!bridge) return;
+    bridge.onLockChange((locked) => {
+      if (locked && !isActiveRef.current) {
+        autoStartedRef.current = true;
+        void startRef.current();
+      } else if (!locked && isActiveRef.current && autoStartedRef.current) {
+        // Only close what the lock opened; a session the student started by hand is
+        // theirs to end.
+        autoStartedRef.current = false;
+        void finishRef.current();
+      }
+    });
+  }, []);
 
   async function start() {
     try {
@@ -44,6 +80,15 @@ export function StudySessionProvider({ children }: { children: ReactNode }) {
       }
     }
     endingRef.current = false;
+  }
+
+  startRef.current = start;
+  finishRef.current = finishSession;
+
+  /** Started from the UI: this one does hold the screen. */
+  async function startManually() {
+    autoStartedRef.current = false;
+    await start();
   }
 
   async function end() {
@@ -76,7 +121,7 @@ export function StudySessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <StudySessionContext.Provider value={{ isActive, elapsedSeconds, start, end, logActivity }}>
+    <StudySessionContext.Provider value={{ isActive, elapsedSeconds, start: startManually, end, logActivity }}>
       {children}
     </StudySessionContext.Provider>
   );

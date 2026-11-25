@@ -11,7 +11,7 @@ class StubLLMService(LLMService):
     def __init__(self, response_text: str):
         self.response_text = response_text
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         return self.response_text
 
     def chat(self, messages, context: str) -> str:
@@ -44,6 +44,7 @@ def _submit_attempt_with_pending(client, headers, quiz_id, seeded_quiz):
             "answers": [
                 {"question_id": seeded_quiz["mcq"].id, "answer": "2NF"},
                 {"question_id": seeded_quiz["short_answer"].id, "answer": "Some explanation"},
+                {"question_id": seeded_quiz["numerical"].id, "answer": "4"},
             ]
         },
     )
@@ -78,8 +79,8 @@ def test_submit_attempt_grades_pending_short_answer_in_background_and_recomputes
     graded_result = next(r for r in body["results"] if r["question_id"] == seeded_quiz["short_answer"].id)
     assert graded_result["pending_review"] is False
     assert graded_result["awarded_fraction"] == 0.5
-    # mcq (1.0) + short answer (0.5) averaged across 2 responses = 75%
-    assert body["score"] == 75.0
+    # mcq (1.0) + short answer (0.5) + numerical (1.0) averaged across 3 questions = 83.3%
+    assert body["score"] == 83.3
 
 
 def test_grade_pending_responses_is_resilient_to_llm_failures(client, engine, seeded_quiz, monkeypatch):
@@ -88,7 +89,7 @@ def test_grade_pending_responses_is_resilient_to_llm_failures(client, engine, se
     )
 
     class FailingLLM(StubLLMService):
-        def generate(self, prompt, context):
+        def generate(self, prompt, context, **kwargs):
             raise RuntimeError("LLM is down")
 
     monkeypatch.setattr("app.services.answer_grading_service.get_llm_service", lambda: FailingLLM(""))

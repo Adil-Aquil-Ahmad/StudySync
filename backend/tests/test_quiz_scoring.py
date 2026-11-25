@@ -119,10 +119,12 @@ def test_submit_attempt_flags_topic_eligible_for_completion_above_threshold(clie
             "answers": [
                 {"question_id": seeded_quiz["mcq"].id, "answer": "2NF"},
                 {"question_id": seeded_quiz["numerical"].id, "answer": "4"},
+                {"question_id": seeded_quiz["short_answer"].id, "answer": "Some explanation"},
             ]
         },
     )
     body = response.json()
+    # short answer is still pending LLM review, so only the two auto-graded questions count
     assert body["score"] == 100.0
     assert body["eligible_for_completion"] == [{"topic_id": topic.id, "title": topic.title}]
     # not auto-completed - stays in_progress until the student confirms via the popup

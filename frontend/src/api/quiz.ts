@@ -16,6 +16,10 @@ export interface QuizPublic {
   title: string;
   type: QuizType;
   questions: QuestionPublic[];
+  /** Adaptive difficulty: set from the student's last graded attempt on the topic. */
+  difficulty_band?: "baseline" | "eased" | "slightly_eased" | "hold" | "raised" | null;
+  target_mix?: { easy: number; medium: number; hard: number } | null;
+  difficulty_reason?: string | null;
 }
 
 export interface QuizListItem {

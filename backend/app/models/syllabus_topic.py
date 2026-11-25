@@ -7,6 +7,10 @@ from app.core.database import Base
 
 
 class SyllabusTopic(Base):
+    """A topic within a subject, or a chapter within a book. For a book chapter,
+    `module` holds the chapter label ("Chapter 3") and `content` holds the full text
+    extracted from the book PDF, which quiz and paper generation read from."""
+
     __tablename__ = "syllabus_topic"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -15,6 +19,10 @@ class SyllabusTopic(Base):
     order: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     module: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 0-based page range of this chapter inside the book PDF.
+    start_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

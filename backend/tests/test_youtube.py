@@ -19,7 +19,7 @@ class StubLLMService(LLMService):
         self.received_prompt = None
         self.received_context = None
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         self.received_prompt = prompt
         self.received_context = context
         return self.response_text
@@ -286,7 +286,13 @@ def test_search_route_enriches_youtube_query_with_matched_subject(client, monkey
     assert response.status_code == 200
     body = response.json()
     assert body["matched_subject"] == "Operating Systems"
-    assert received_queries == ["deadlocks Operating Systems"]
+    # The query sent to YouTube now carries the student's course as well as the
+    # subject, so a bare topic name cannot pull in off-syllabus videos.
+    assert len(received_queries) == 1
+    sent = received_queries[0]
+    assert sent.startswith("deadlocks")
+    assert "Operating Systems" in sent
+    assert "B.Tech CSE" in sent
 
 
 def test_search_route_blocks_irrelevant_topic_without_calling_youtube(client, monkeypatch):

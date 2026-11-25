@@ -2,11 +2,17 @@ import client from "./client";
 
 export interface Enrollment {
   id: number;
-  course: string;
-  year: number;
-  semester: number;
+  education_level: "school" | "university";
+  /** set for school students (grades 6-12) */
+  grade: number | null;
+  /** set for university students */
+  course: string | null;
+  year: number | null;
+  semester: number | null;
   academic_year: string;
   active: boolean;
+  /** server-rendered description, e.g. "Class 6" or "B.Tech CSE - Year 2, Semester 4" */
+  label: string;
 }
 
 export interface StudentProfile {

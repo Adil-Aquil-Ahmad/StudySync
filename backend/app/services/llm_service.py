@@ -4,7 +4,14 @@ from functools import lru_cache
 
 class LLMService(ABC):
     @abstractmethod
-    def generate(self, prompt: str, context: str) -> str: ...
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
+        """Generate a reply.
+
+        `temperature` is optional and exists for grading: marks must be reproducible,
+        because they decide whether a chapter counts as complete. Providers that cannot
+        set it accept the argument and ignore it.
+        """
+        ...
 
     @abstractmethod
     def chat(self, messages: list[dict[str, str]], context: str) -> str: ...
@@ -36,12 +43,13 @@ class AnthropicProvider(LLMService):
             )
         return self._client
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
         client = self._require_client()
         response = client.messages.create(
             model=self._settings.llm_model,
             max_tokens=2048,
             system=context,
+            **({"temperature": temperature} if temperature is not None else {}),
             messages=[{"role": "user", "content": prompt}],
         )
         return response.content[0].text
@@ -138,13 +146,22 @@ class GeminiProvider(LLMService):
             f"Gemini is temporarily overloaded: {last_error.message or last_error.status}"
         ) from last_error
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
         from google.genai import types
 
         response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=context, max_output_tokens=2048),
+            config=types.GenerateContentConfig(
+                system_instruction=context,
+                max_output_tokens=4096,
+                **({"temperature": temperature} if temperature is not None else {}),
+                # newer flash models "think" by default, spending hidden reasoning tokens out of
+                # max_output_tokens before writing the visible answer - for JSON/short answers this
+                # can consume the whole budget and leave an empty response (finish_reason=MAX_TOKENS
+                # with no text). Disabling it keeps the full budget for the actual output.
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
         )
         return response.text
 
@@ -161,7 +178,12 @@ class GeminiProvider(LLMService):
         response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=contents,
-            config=types.GenerateContentConfig(system_instruction=context, max_output_tokens=2048),
+            config=types.GenerateContentConfig(
+                system_instruction=context,
+                max_output_tokens=4096,
+                **({"temperature": temperature} if temperature is not None else {}),
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
         )
         return response.text
 
@@ -174,6 +196,10 @@ class GeminiProvider(LLMService):
         response = self._generate_content_with_retry(
             model=self._settings.llm_model,
             contents=[types.Part.from_bytes(data=file_bytes, mime_type=mime_type), prompt],
+            config=types.GenerateContentConfig(
+                max_output_tokens=8192,
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
         )
         return response.text
 
@@ -189,7 +215,9 @@ class GroqProvider(LLMService):
             raise RuntimeError("GROQ_API_KEY is not configured. Set it in backend/.env to enable the Groq fallback.")
         return self._settings.groq_api_key
 
-    def _chat_completion(self, messages: list[dict[str, str]]) -> str:
+    def _chat_completion(
+        self, messages: list[dict[str, str]], temperature: float | None = None
+    ) -> str:
         import httpx
 
         api_key = self._require_api_key()
@@ -200,6 +228,7 @@ class GroqProvider(LLMService):
                 "model": self._settings.groq_model,
                 "messages": messages,
                 "max_tokens": 4096,
+                **({"temperature": temperature} if temperature is not None else {}),
                 # the default groq_model (openai/gpt-oss-*) is a reasoning model that spends
                 # tokens on a hidden "reasoning" field before the real answer - low effort
                 # keeps that budget small so the actual content doesn't get truncated away.
@@ -215,8 +244,11 @@ class GroqProvider(LLMService):
 
         return response.json()["choices"][0]["message"]["content"]
 
-    def generate(self, prompt: str, context: str) -> str:
-        return self._chat_completion([{"role": "system", "content": context}, {"role": "user", "content": prompt}])
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
+        return self._chat_completion(
+            [{"role": "system", "content": context}, {"role": "user", "content": prompt}],
+            temperature=temperature,
+        )
 
     def chat(self, messages: list[dict[str, str]], context: str) -> str:
         groq_messages = [{"role": "system", "content": context}]
@@ -245,19 +277,19 @@ class FailoverLLMService(LLMService):
         self._active = primary_name
         self._other = secondary_name
 
-    def _call_with_failover(self, method_name: str, *args):
+    def _call_with_failover(self, method_name: str, *args, **kwargs):
         try:
-            return getattr(self._providers[self._active], method_name)(*args)
+            return getattr(self._providers[self._active], method_name)(*args, **kwargs)
         except RuntimeError as primary_error:
             self._active, self._other = self._other, self._active
             try:
-                return getattr(self._providers[self._active], method_name)(*args)
+                return getattr(self._providers[self._active], method_name)(*args, **kwargs)
             except RuntimeError:
                 self._active, self._other = self._other, self._active
                 raise primary_error
 
-    def generate(self, prompt: str, context: str) -> str:
-        return self._call_with_failover("generate", prompt, context)
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
+        return self._call_with_failover("generate", prompt, context, temperature=temperature)
 
     def chat(self, messages: list[dict[str, str]], context: str) -> str:
         return self._call_with_failover("chat", messages, context)
@@ -269,27 +301,126 @@ class FailoverLLMService(LLMService):
         return self._call_with_failover("extract_document", prompt, file_bytes, mime_type)
 
 
-@lru_cache
-def get_llm_service() -> LLMService:
+def _resolve_active_provider_name(service: LLMService) -> str:
+    current = service
+    name = "unknown"
+    while isinstance(current, FailoverLLMService):
+        name = current._active
+        current = current._providers[current._active]
+    if name == "unknown":
+        if isinstance(current, GeminiProvider):
+            name = "gemini"
+        elif isinstance(current, GroqProvider):
+            name = "groq"
+        elif isinstance(current, AnthropicProvider):
+            name = "anthropic"
+    return name
+
+
+class LoggingLLMService(LLMService):
+    """Wraps the resolved provider chain to record every call to llm_call_log for the
+    Model Analytics dashboard, without requiring any change to call sites or providers."""
+
+    def __init__(self, inner: LLMService):
+        self._inner = inner
+
+    def _log(self, method: str, success: bool, latency_ms: int, error_message: str | None) -> None:
+        try:
+            from app.core.database import SessionLocal
+            from app.models.llm_call_log import LLMCallLog
+
+            provider = _resolve_active_provider_name(self._inner)
+            db = SessionLocal()
+            try:
+                db.add(
+                    LLMCallLog(
+                        method=method,
+                        provider=provider,
+                        success=success,
+                        latency_ms=latency_ms,
+                        error_message=error_message[:2000] if error_message else None,
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass  # logging must never break the actual LLM call
+
+    def _timed_call(self, method: str, fn):
+        import time
+
+        start = time.monotonic()
+        try:
+            result = fn()
+        except Exception as exc:
+            self._log(method, False, int((time.monotonic() - start) * 1000), str(exc))
+            raise
+        self._log(method, True, int((time.monotonic() - start) * 1000), None)
+        return result
+
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
+        return self._timed_call(
+            "generate", lambda: self._inner.generate(prompt, context, temperature=temperature)
+        )
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        return self._timed_call("chat", lambda: self._inner.chat(messages, context))
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        return self._inner.evaluate_answer(question, student_answer)
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        return self._timed_call("extract_document", lambda: self._inner.extract_document(prompt, file_bytes, mime_type))
+
+
+def _build_llm_service() -> LLMService:
     from app.core.config import get_settings
 
     settings = get_settings()
 
+    # A configured local model comes first: the offline build must never depend on
+    # a network call. Cloud providers remain as failover when they are configured.
+    local: LLMService | None = None
+    if settings.local_llm_base_url:
+        from app.services.local_llm_provider import LocalLLMProvider
+
+        local = LocalLLMProvider()
+
+    gemini_keys = [
+        ("gemini-1", settings.gemini_api_key),
+        ("gemini-2", settings.gemini_api_key_2),
+        ("gemini-3", settings.gemini_api_key_3),
+    ]
+    active_geminis = [(name, GeminiProvider(api_key=key)) for name, key in gemini_keys if key]
+
     gemini_provider: LLMService | None = None
-    if settings.gemini_api_key and settings.gemini_api_key_2:
-        gemini_provider = FailoverLLMService(
-            GeminiProvider(api_key=settings.gemini_api_key),
-            GeminiProvider(api_key=settings.gemini_api_key_2),
-            "gemini-1",
-            "gemini-2",
-        )
-    elif settings.gemini_api_key:
-        gemini_provider = GeminiProvider(api_key=settings.gemini_api_key)
+    gemini_chain_name = ""
+    if active_geminis:
+        gemini_chain_name, gemini_provider = active_geminis[0]
+        for name, provider in active_geminis[1:]:
+            gemini_provider = FailoverLLMService(gemini_provider, provider, gemini_chain_name, name)
+            gemini_chain_name = f"{gemini_chain_name}+{name}"
+
+    if local is not None and settings.prefer_local_llm:
+        cloud = None
+        if gemini_provider is not None and settings.groq_api_key:
+            cloud = FailoverLLMService(gemini_provider, GroqProvider(), gemini_chain_name, "groq")
+        elif gemini_provider is not None:
+            cloud = gemini_provider
+        elif settings.groq_api_key:
+            cloud = GroqProvider()
+        return FailoverLLMService(local, cloud, "local", "cloud") if cloud else local
 
     if gemini_provider is not None and settings.groq_api_key:
-        return FailoverLLMService(gemini_provider, GroqProvider(), "gemini", "groq")
+        return FailoverLLMService(gemini_provider, GroqProvider(), gemini_chain_name, "groq")
     if gemini_provider is not None:
         return gemini_provider
     if settings.groq_api_key:
         return GroqProvider()
     return AnthropicProvider()
+
+
+@lru_cache
+def get_llm_service() -> LLMService:
+    return LoggingLLMService(_build_llm_service())

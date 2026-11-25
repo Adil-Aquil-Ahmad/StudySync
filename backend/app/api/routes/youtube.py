@@ -17,7 +17,9 @@ from app.models.subject import Subject
 from app.services.context_builder import build_context
 from app.services.llm_service import get_llm_service
 from app.services.topic_progress_service import mark_topic_in_progress_if_new
+from app.models.enrollment import StudentEnrollment
 from app.services.youtube_service import (
+    build_search_query,
     classify_topic_query,
     classify_video,
     extract_video_id,
@@ -51,7 +53,32 @@ def search_topic(
         return VideoSearchResponse(allowed=False, reasoning=gate["reasoning"], matched_subject=None, results=[])
 
     matched_subject = gate.get("matched_subject")
-    refined_query = f"{query} {matched_subject}" if matched_subject else query
+
+    # Prefer the real subject of the topic the student picked; fall back to whatever
+    # subject the relevance gate matched the words against.
+    subject_name = matched_subject
+    topic: SyllabusTopic | None = None
+    if payload.topic_id is not None:
+        candidate = db.get(SyllabusTopic, payload.topic_id)
+        if candidate is not None:
+            owner = db.get(Subject, candidate.subject_id)
+            if owner is not None and owner.student_id == current.id:
+                topic = candidate
+                subject_name = owner.name
+
+    enrollment = (
+        db.query(StudentEnrollment)
+        .filter(StudentEnrollment.student_id == current.id, StudentEnrollment.active.is_(True))
+        .first()
+    )
+
+    refined_query = build_search_query(
+        query,
+        subject_name=subject_name,
+        education_level=enrollment.education_level if enrollment else None,
+        grade=enrollment.grade if enrollment else None,
+        course=enrollment.course if enrollment else None,
+    )
 
     try:
         raw_results = search_videos(refined_query)
@@ -60,16 +87,16 @@ def search_topic(
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not reach YouTube: {exc}") from exc
 
-    if payload.topic_id is not None:
-        topic = db.get(SyllabusTopic, payload.topic_id)
-        if topic is not None:
-            subject = db.get(Subject, topic.subject_id)
-            if subject is not None and subject.student_id == current.id:
-                mark_topic_in_progress_if_new(db, current.id, payload.topic_id)
-                db.commit()
+    if topic is not None:
+        mark_topic_in_progress_if_new(db, current.id, topic.id)
+        db.commit()
 
     return VideoSearchResponse(
-        allowed=True, reasoning=gate["reasoning"], matched_subject=matched_subject, results=raw_results
+        allowed=True,
+        reasoning=gate["reasoning"],
+        matched_subject=matched_subject,
+        search_query=refined_query,
+        results=raw_results,
     )
 
 

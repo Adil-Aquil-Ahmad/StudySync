@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { parentGateApplies, requireParentCode } from "../lib/parentGate";
 import type { TokenResponse } from "../api/auth";
 
 export function storeTokens(tokens: TokenResponse) {
@@ -17,7 +18,17 @@ export function isAuthenticated(): boolean {
 
 export function useLogout() {
   const navigate = useNavigate();
-  return () => {
+
+  /**
+   * Signing out clears the lock along with everything else, so in the desktop shell
+   * it needs the parent code - otherwise logging out is a one-click way around the
+   * study requirement. In a plain browser there is no lock to evade, so it proceeds.
+   */
+  return async () => {
+    if (parentGateApplies()) {
+      const approved = await requireParentCode("logout");
+      if (!approved) return;
+    }
     clearTokens();
     navigate("/login");
   };

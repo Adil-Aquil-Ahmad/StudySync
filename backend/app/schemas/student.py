@@ -7,11 +7,16 @@ class EnrollmentPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    course: str
-    year: int
-    semester: int
+    education_level: str
+    # School students (grades 6-12) have a grade and no course/year/semester;
+    # university students have the reverse. Both shapes must serialise.
+    grade: int | None = None
+    course: str | None = None
+    year: int | None = None
+    semester: int | None = None
     academic_year: str
     active: bool
+    label: str
 
 
 class StudentPublic(BaseModel):

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { useActivityCredit } from "../hooks/useActivityCredit";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import ReactMarkdown from "react-markdown";
+import Markdown from "../components/Markdown";
 import { MessageCircle } from "lucide-react";
 import { getMyConversation, sendMentorMessage } from "../api/mentor";
 
@@ -11,6 +12,9 @@ export default function Mentor() {
   const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Working through a problem with the mentor counts as studying.
+  useActivityCredit({ active: true, type: "mentor", title: "AI Mentor session" });
 
   const { data, isLoading } = useQuery({ queryKey: ["mentor", "me"], queryFn: getMyConversation });
 
@@ -61,10 +65,29 @@ export default function Mentor() {
             >
               {m.role === "assistant" ? (
                 <div className="prose prose-sm prose-slate max-w-none prose-p:my-2 prose-headings:mt-3 prose-headings:mb-1 prose-hr:my-3">
-                  <ReactMarkdown>{m.content}</ReactMarkdown>
+                  <Markdown>{m.content}</Markdown>
                 </div>
               ) : (
                 m.content
+              )}
+              {m.role === "assistant" && m.sources && m.sources.length > 0 && (
+                <details className="mt-2 border-t border-slate-200 pt-2 text-xs text-slate-600">
+                  <summary className="cursor-pointer select-none font-medium text-slate-700">
+                    From your material ({m.sources.length})
+                  </summary>
+                  <ul className="mt-1 space-y-1.5">
+                    {m.sources.map((s) => (
+                      <li key={s.label}>
+                        <span className="mr-1 rounded bg-indigo-100 px-1 font-semibold text-indigo-700">
+                          {s.label}
+                        </span>
+                        <span className="font-medium">{s.title}</span>
+                        {s.page != null && <span className="text-slate-500"> · page {s.page}</span>}
+                        <p className="mt-0.5 text-slate-500">{s.snippet}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </div>
           </div>

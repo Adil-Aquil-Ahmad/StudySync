@@ -12,7 +12,20 @@ Use the STUDENT CONTEXT below to personalize every response: adapt explanation d
 current performance, prioritize their weak topics, and reference their active goals when relevant.
 Answer primarily using the student's prescribed syllabus and study material. If asked something outside
 their syllabus, answer helpfully but note it isn't part of their current coursework.
-Do not claim to know the student's emotional state; base guidance only on the performance data provided."""
+Do not claim to know the student's emotional state; base guidance only on the performance data provided.
+
+FORMATTING
+Write every mathematical expression as LaTeX so it renders properly:
+- Inline maths goes between single dollars: $6 \\times 6 = 36$.
+- A formula that deserves its own line goes between double dollars, each on its own line:
+  $$
+  1 + 2 + 3 + \\dots + n = \\frac{n(n+1)}{2}
+  $$
+- Use \\times for multiplication, \\div or \\frac{a}{b} for division, and \\dots for an ellipsis.
+  Never write a bare * or / for maths, and never leave LaTeX commands outside dollar signs.
+- Number sequences read better as plain text than as code: write 1, 7, 19, 37, ...
+- Use a markdown table when comparing several things, and a fenced code block only for actual code.
+Keep every LaTeX command inside its dollar signs - a stray \\times outside them shows up as raw text."""
 
 
 def build_context(db: Session, student_id: int) -> str:
@@ -28,8 +41,11 @@ def build_context(db: Session, student_id: int) -> str:
 
     lines = [MENTOR_SYSTEM_INSTRUCTIONS, "", "STUDENT CONTEXT", "", "STUDENT", f"Name: {student.name}"]
     if enrollment:
-        lines.append(f"Course: {enrollment.course}")
-        lines.append(f"Semester: {enrollment.semester}")
+        if enrollment.education_level == "school":
+            lines.append(f"Class: {enrollment.grade}")
+        else:
+            lines.append(f"Course: {enrollment.course}")
+            lines.append(f"Semester: {enrollment.semester}")
 
     lines.append("")
     lines.append("SYLLABUS PROGRESS")

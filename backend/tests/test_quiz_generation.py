@@ -42,7 +42,7 @@ class StubLLMService(LLMService):
         self.received_prompt = None
         self.received_context = None
 
-    def generate(self, prompt: str, context: str) -> str:
+    def generate(self, prompt: str, context: str, **kwargs) -> str:
         self.received_prompt = prompt
         self.received_context = context
         return self.response_text
@@ -111,7 +111,7 @@ def test_generate_route_returns_404_for_missing_topic(client):
 
 def test_generate_route_returns_503_when_llm_fails(client, seeded_quiz, monkeypatch):
     class FailingLLM(StubLLMService):
-        def generate(self, prompt, context):
+        def generate(self, prompt, context, **kwargs):
             raise RuntimeError("LLM is down")
 
     monkeypatch.setattr("app.api.routes.quizzes.get_llm_service", lambda: FailingLLM(""))
