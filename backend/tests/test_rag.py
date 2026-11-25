@@ -309,3 +309,39 @@ def test_rag_endpoints(client, db_session):
     assert status["embedding_model"] is None
 
     assert client.get("/rag/search", params={"q": "x"}).status_code in (401, 403)
+
+
+def test_weak_keyword_matches_are_not_offered(client, db_session):
+    signup(client, email="noise@example.com")
+    student = _student(db_session, "noise@example.com")
+    _, deadlocks, scheduling = _seed_os_book(db_session, student.id)
+
+    # "circular wait" is only in Deadlocks; Scheduling shares just the common word "process".
+    passages = rag_service.retrieve(db_session, student.id, "what does circular wait mean for a process")
+    assert [p.source_id for p in passages] == [deadlocks.id]
+
+
+def test_semantic_matches_far_below_the_best_are_not_offered(client, db_session):
+    signup(client, email="semnoise@example.com")
+    student = _student(db_session, "semnoise@example.com")
+    _, deadlocks, scheduling = _seed_os_book(db_session, student.id)
+
+    class FixedEmbedder(BagOfWordsEmbedder):
+        """Same-subject material: every chunk is fairly similar to every question."""
+
+        def _embed(self, texts, is_query):
+            out = []
+            for t in texts:
+                if is_query:
+                    out.append([1.0, 0.0])
+                elif "Deadlock" in t:
+                    out.append([0.9, 0.44])  # cosine ~0.90
+                else:
+                    out.append([0.6, 0.8])  # cosine 0.60: above MIN_COSINE, far below the best
+            return out
+
+    embedder = FixedEmbedder()
+    rag_service.sync_index(db_session, student.id)
+    rag_service.embed_pending(db_session, student.id, embedder=embedder)
+    passages = rag_service.retrieve(db_session, student.id, "zzz unrelated words", embedder=embedder)
+    assert [p.source_id for p in passages] == [deadlocks.id]

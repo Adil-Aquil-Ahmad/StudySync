@@ -56,7 +56,7 @@ CHAPTER: {chapter}
 
 CHAPTER TEXT:
 {text}
-
+{known}
 List between 3 and {max_concepts} concepts. For each give:
 - "name": the concept's short name as a student would say it (2-6 words).
 - "description": ONE sentence saying what it is, based on the chapter text.
@@ -120,11 +120,25 @@ def _first_sentence(text: str | None, limit: int = 240) -> str:
 # --------------------------------------------------------------------------- extraction
 
 
-def extract_concepts(llm, subject_name: str, topic: SyllabusTopic) -> list[ExtractedConcept]:
+def extract_concepts(
+    llm, subject_name: str, topic: SyllabusTopic, known_concepts: list[str] | None = None
+) -> list[ExtractedConcept]:
+    known = ""
+    if known_concepts:
+        # Without this each chapter is read in isolation and never links back to what
+        # earlier chapters taught. With it, the model can name those concepts exactly,
+        # so the prerequisite resolves to a real node in the graph.
+        known = (
+            "\nCONCEPTS ALREADY INTRODUCED IN EARLIER CHAPTERS (when one of these is a prerequisite, "
+            "use its name exactly as written here; do not list them again as new concepts):\n"
+            + "\n".join(f"- {name}" for name in known_concepts[:60])
+            + "\n"
+        )
     prompt = EXTRACTION_PROMPT.format(
         subject=subject_name,
         chapter=_chapter_label(topic),
         text=(topic.content or "")[:CHAPTER_TEXT_FOR_EXTRACTION],
+        known=known,
         max_concepts=MAX_CONCEPTS_PER_CHAPTER,
     )
     raw = llm.generate(prompt, "You map textbook chapters into concept graphs.", temperature=0)
@@ -198,8 +212,20 @@ def build_pending(db: Session, llm, student_id: int, subject_id: int | None = No
     result = BuildResult()
     for topic in pending[:limit]:
         subject = db.get(Subject, topic.subject_id)
+        earlier = [
+            name
+            for (name,) in db.query(KnowledgeConcept.name)
+            .join(SyllabusTopic, SyllabusTopic.id == KnowledgeConcept.topic_id)
+            .filter(
+                KnowledgeConcept.student_id == student_id,
+                SyllabusTopic.subject_id == topic.subject_id,
+                SyllabusTopic.order < topic.order,
+            )
+            .order_by(SyllabusTopic.order, KnowledgeConcept.id)
+            .all()
+        ]
         try:
-            concepts = extract_concepts(llm, subject.name if subject else "", topic)
+            concepts = extract_concepts(llm, subject.name if subject else "", topic, earlier)
         except Exception as exc:  # one bad chapter must not cost the others
             result.failures.append(f"{topic.title}: {exc}")
             continue

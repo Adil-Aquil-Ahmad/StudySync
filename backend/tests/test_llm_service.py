@@ -123,3 +123,24 @@ def test_three_tier_chain_falls_back_to_groq_when_both_gemini_keys_fail():
     assert gemini_1.calls == 1
     assert gemini_2.calls == 1
     assert groq.calls == 1
+
+
+def test_gemini_chat_builds_a_request_without_error(monkeypatch):
+    """Regression: chat() referenced an undefined `temperature`, so every Gemini
+    mentor reply failed with a NameError before reaching the API."""
+    from app.services.llm_service import GeminiProvider
+
+    provider = GeminiProvider(api_key="")
+    captured = {}
+
+    class Response:
+        text = "ok"
+
+    def fake_generate(**kwargs):
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(provider, "_generate_content_with_retry", fake_generate)
+    reply = provider.chat([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}], "ctx")
+    assert reply == "ok"
+    assert [c.role for c in captured["contents"]] == ["user", "model"]

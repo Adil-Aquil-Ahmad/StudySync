@@ -70,6 +70,7 @@ export default function Books() {
       setNotice(`Saved ${result.chapters_created} chapters.`);
       queryClient.invalidateQueries({ queryKey: ["books"] });
       queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
     },
     onError: (e) => setErrorMessage(errorDetail(e, "Could not save the book.")),
   });
@@ -107,6 +108,8 @@ export default function Books() {
       );
       setProgress(null);
       queryClient.invalidateQueries({ queryKey: ["books", selectedBookId] });
+      // New chapter text changes what the concept map can analyse.
+      queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
       setErrorMessage(null);
     },
     onError: (e) => {
@@ -124,6 +127,7 @@ export default function Books() {
       setNotice("Book deleted.");
       queryClient.invalidateQueries({ queryKey: ["books"] });
       queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
+      queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
     },
     onError: (e) => setErrorMessage(errorDetail(e, "Could not delete that book.")),
   });

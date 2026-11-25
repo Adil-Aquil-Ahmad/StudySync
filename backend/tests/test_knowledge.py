@@ -267,3 +267,20 @@ def test_export_subject_only_and_fixed_clock(client, db_session, monkeypatch):
     assert not any(p.startswith("documents/") for p in files)
     root_front, _ = _split(files["index.md"])
     assert root_front["generated"]["at"] == "2026-11-25T09:30:00Z"
+
+
+def test_later_chapters_are_told_earlier_concepts_so_links_cross_chapters(client, db_session, monkeypatch):
+    token, *_ = _seed(client, db_session, email="cross@example.com")
+    prompts = []
+
+    class RecordingLLM(ConceptLLM):
+        def generate(self, prompt, context, temperature=None):
+            prompts.append(prompt)
+            return super().generate(prompt, context, temperature)
+
+    monkeypatch.setattr("app.api.routes.knowledge.get_llm_service", lambda: RecordingLLM())
+    client.post("/knowledge/build", headers={"Authorization": f"Bearer {token}"}, json={"limit": 5})
+
+    first, second = prompts
+    assert "ALREADY INTRODUCED" not in first  # chapter 1 has nothing before it
+    assert "- Process\n- Resource allocation" in second

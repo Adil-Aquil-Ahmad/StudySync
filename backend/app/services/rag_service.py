@@ -42,8 +42,15 @@ BM25_B = 0.75
 # Reciprocal-rank-fusion constant: damps the influence of exact rank positions so a
 # passage ranked well by both scorers beats one ranked first by only one of them.
 RRF_K = 60
+# A keyword hit scoring under this fraction of the best keyword hit is noise (it shares
+# a common word like "process" and little else), so it is not offered to the model.
+MIN_RELATIVE_BM25 = 0.2
 # Below this cosine similarity a passage is considered unrelated to the question.
 MIN_COSINE = 0.3
+# Embeddings of material from one subject sit close together (0.5-0.7 is typical for
+# every chapter of a course), so an absolute floor admits everything. Keep only passages
+# within this margin of the best semantic match. Starting value - tune on real use.
+SEMANTIC_MARGIN = 0.10
 # An explicit "chapter 6" in the question outweighs any similarity score.
 CHAPTER_REFERENCE_BOOST = 1.0
 SNIPPET_CHARS = 240
@@ -454,7 +461,11 @@ def retrieve(
 
     # Keyword scoring - always available, catches exact terms, symbols and names.
     bm25 = _bm25_scores(tokenize(question), [tokenize(f"{c.title} {c.text}") for c in chunks])
-    add_ranking("keyword", sorted(((s, i) for i, s in enumerate(bm25) if s > 0), reverse=True))
+    best = max(bm25, default=0.0)
+    add_ranking(
+        "keyword",
+        sorted(((s, i) for i, s in enumerate(bm25) if s > 0 and s >= best * MIN_RELATIVE_BM25), reverse=True),
+    )
 
     # Semantic scoring - when this student's chunks carry vectors from the current model.
     if embedder is None:
@@ -470,7 +481,9 @@ def retrieve(
                 for i, c in enumerate(chunks)
                 if c.embedding and c.embedding_model == embedder.name
             ]
-            add_ranking("semantic", sorted((s for s in sims if s[0] >= MIN_COSINE), reverse=True))
+            best_sim = max((s for s, _ in sims), default=0.0)
+            floor = max(MIN_COSINE, best_sim - SEMANTIC_MARGIN)
+            add_ranking("semantic", sorted((s for s in sims if s[0] >= floor), reverse=True))
 
     # Graph-guided expansion (OKF knowledge graph): a question naming a concept also
     # draws on the chapter that teaches it and the chapters it builds on, even when the

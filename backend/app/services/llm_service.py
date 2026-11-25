@@ -181,7 +181,6 @@ class GeminiProvider(LLMService):
             config=types.GenerateContentConfig(
                 system_instruction=context,
                 max_output_tokens=4096,
-                **({"temperature": temperature} if temperature is not None else {}),
                 thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
