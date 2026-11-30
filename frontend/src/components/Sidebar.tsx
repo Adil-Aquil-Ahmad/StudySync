@@ -41,7 +41,7 @@ export default function Sidebar() {
       <div className="mb-8 flex items-center gap-2 px-2">
         <GraduationCap className="h-7 w-7 text-indigo-600" />
         <span className="text-lg font-bold text-slate-900">
-          Mentor<span className="text-indigo-600">AI</span>
+          Study<span className="text-indigo-600">Sync</span>
         </span>
       </div>
 

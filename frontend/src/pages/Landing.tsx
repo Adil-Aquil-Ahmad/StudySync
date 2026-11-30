@@ -58,7 +58,7 @@ function DashboardPreview() {
         <div className="flex items-center gap-1.5">
           <GraduationCap className="h-4 w-4 text-indigo-600" />
           <span className="text-sm font-bold text-slate-900">
-            Mentor<span className="text-indigo-600">AI</span>
+            Study<span className="text-indigo-600">Sync</span>
           </span>
         </div>
         <div className="flex flex-1 justify-center px-4">
@@ -177,7 +177,7 @@ export default function Landing() {
         <div className="flex items-center gap-2">
           <GraduationCap className="h-7 w-7 text-indigo-600" />
           <span className="text-lg font-bold text-slate-900">
-            Mentor<span className="text-indigo-600">AI</span>
+            Study<span className="text-indigo-600">Sync</span>
           </span>
         </div>
         <nav className="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex">
@@ -221,7 +221,7 @@ export default function Landing() {
             <span className="text-indigo-600">Achieve More.</span>
           </h1>
           <p className="mt-6 max-w-lg text-lg text-slate-600">
-            MentorAI helps you stay on track, understand better, and reach your academic goals with
+            StudySync helps you stay on track, understand better, and reach your academic goals with
             personalised guidance, practice, and insights — all in one place.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-4">

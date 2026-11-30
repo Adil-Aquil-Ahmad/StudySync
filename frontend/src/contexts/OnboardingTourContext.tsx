@@ -32,7 +32,7 @@ export const TOUR_STEPS: TourStep[] = [
     route: "/dashboard",
     target: "nav-syllabus",
     title: "Set up your syllabus",
-    body: "Start here — import your syllabus so MentorAI knows what you're studying.",
+    body: "Start here — import your syllabus so StudySync knows what you're studying.",
     placement: "right",
   },
   {

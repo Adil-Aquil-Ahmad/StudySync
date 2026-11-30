@@ -30,7 +30,7 @@ export default function Login() {
         <div className="mb-2 flex items-center justify-center gap-2">
           <GraduationCap className="h-7 w-7 text-indigo-600" />
           <span className="text-lg font-bold text-slate-900">
-            Mentor<span className="text-indigo-600">AI</span>
+            Study<span className="text-indigo-600">Sync</span>
           </span>
         </div>
         <h1 className="text-center text-xl font-semibold text-slate-900">Log in</h1>
