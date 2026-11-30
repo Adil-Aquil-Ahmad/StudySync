@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="common.css"></head><body><div class="fig" id="fig">
+<div class="layer"><div class="lt">1. CLIENT &mdash; React + Vite + TypeScript + TanStack Query</div>
+<div class="row"><span class="chip">Dashboard</span><span class="chip">Books &amp; Concept map</span><span class="chip">Quizzes</span><span class="chip">Analytics</span><span class="chip">AI Mentor (cited sources)</span><span class="chip">Study Mode</span><span class="chip">Question Papers</span><span class="chip">Videos</span><span class="chip">Goals &amp; Sessions</span></div></div>
+<div class="arrow">&darr; HTTPS / JSON</div>
+<div class="layer"><div class="lt">2. API &amp; SECURITY &mdash; FastAPI, Pydantic v2</div><div class="ls">JWT access + refresh tokens &middot; Argon2 password hashing &middot; every query, memory read and retrieval scoped to the authenticated student</div></div>
+<div class="arrow">&darr;</div>
+<div class="layer mem"><div class="lt">3. PER-STUDENT CONTEXT MEMORY (structured, persistent, created at registration)</div>
+<div class="row"><span class="chip">enrolment: course &middot; year &middot; semester</span><span class="chip">syllabus &rarr; chapter &rarr; status</span><span class="chip">every answer + awarded fraction</span><span class="chip">topic accuracy &middot; weak / strong / insufficient</span><span class="chip">study sessions &amp; hours</span><span class="chip">goals &amp; target dates</span><span class="chip">knowledge graph (concepts, prerequisites)</span><span class="chip">retrieval index (chunks, embeddings)</span></div></div>
+<div class="arrow">&darr; read by every service</div>
+<div class="layer"><div class="lt">4. SERVICES</div>
+<div class="row"><span class="chip">context_builder</span><span class="chip">analytics</span><span class="chip">difficulty</span><span class="chip">quiz_generation</span><span class="chip">answer_grading</span><span class="chip">rag (BM25 + embeddings + RRF)</span><span class="chip">knowledge (OKF export)</span><span class="chip">book_import / OCR</span><span class="chip">question_paper</span><span class="chip">youtube filter</span></div></div>
+<div class="arrow">&darr;</div>
+<div style="display:flex;gap:12px">
+<div class="layer" style="flex:1"><div class="lt">5a. DATA</div><div class="ls">PostgreSQL &middot; SQLAlchemy 2.0 &middot; Alembic (25 migrations)<br>document_chunk &middot; knowledge_concept &middot; llm_call_log</div></div>
+<div class="layer accent" style="flex:1.4"><div class="lt">5b. INFERENCE (one abstract LLMService interface)</div><div class="ls"><b>NVIDIA Nemotron, served locally</b> (PC build) &middot; local OpenAI-compatible server (Mac build: Qwen2.5-3B via Ollama) &middot; cloud failover: Gemini &rarr; Groq<br>every call logged: provider, method, latency, outcome</div></div>
+<div class="layer" style="flex:.9"><div class="lt">5c. EXTERNAL</div><div class="ls">Tesseract / vision OCR<br>Embeddings (local or Gemini)<br>YouTube Data API v3</div></div>
+</div></div></body></html>

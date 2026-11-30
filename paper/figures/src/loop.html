@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>td,th{border:1px solid #999;padding:6px 10px;font-size:13px;text-align:left}th{background:#f1f1f1}table{border-collapse:collapse;width:100%}</style></head><body><div class="fig" id="fig" style="width:1000px">
+<table><tr><th>Learning event</th><th>Written to memory</th><th>Recomputed</th><th>Changes what the student sees</th></tr>
+<tr><td>Quiz submitted</td><td>every answer, awarded fraction (0&ndash;1), pending flag</td><td>topic accuracy; weak / strong / insufficient (&ge;5 answers, 60%)</td><td>next quiz's easy/medium/hard mix; mentor emphasis; dashboard</td></tr>
+<tr><td>Short answer graded (background)</td><td>awarded fraction replaces pending</td><td>attempt score, topic accuracy</td><td>same as above</td></tr>
+<tr><td>Study session ended</td><td>minutes, events, topic</td><td>hours studied</td><td>daily study lock, dashboard</td></tr>
+<tr><td>Chapter opened / completed</td><td>topic status (only ever upgraded)</td><td>subject progress %</td><td>&ldquo;not studied&rdquo; vs &ldquo;studied and weak&rdquo;</td></tr>
+<tr><td>Material uploaded</td><td>chapter text, pages</td><td>chunks + embeddings (hash-synced)</td><td>mentor passages and citations</td></tr>
+<tr><td>Concept map built</td><td>concepts + prerequisite names</td><td>prerequisite edges (resolved at read time)</td><td>graph-guided retrieval; OKF export</td></tr>
+</table></div></body></html>

@@ -1,0 +1,601 @@
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,
+  columns=fullflexible,keepspaces=true,showstringspaces=false}
+
+\begin{document}
+
+\title{StudySync: A Memory-Centric, Retrieval-Grounded Academic Mentor with Open Knowledge Graphs and Local Inference}
+\titlerunning{StudySync: Memory-Centric Academic Mentor}
+
+\author{Moksha Sharma \and Adil Aquil Ahmad \and Nishant}
+\authorrunning{M. Sharma et al.}
+
+\institute{School of Computer Science Engineering \& Technology,\\
+Bennett University, Greater Noida, India\\
+\email{adilaquil2005@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+StudySync is an AI academic mentor built around a persistent, structured context memory
+for every registered student, rather than around a chat transcript. The memory records
+the student's semester syllabus, chapter status, every quiz answer with partial credit,
+topic accuracy, study sessions and goals, and every intelligent feature reads from it
+and writes back to it. On top of this memory the system adds (i)~deterministic,
+evidence-gated weak/strong topic classification; (ii)~memory-driven adaptive quiz
+difficulty that eases or raises the next set from the student's last recorded
+performance; (iii)~retrieval-augmented generation (RAG) over the student's own
+textbooks, notes and past papers, with cited passages; (iv)~a per-student concept
+graph exported in Google's Open Knowledge Format (OKF v0.3) and used to expand
+retrieval along prerequisite links; and (v)~inference served locally on NVIDIA
+Nemotron behind a single provider interface, so the memory never has to leave the
+institution. We describe the architecture and report measured results from the working
+prototype: on a 24-question retrieval benchmark, semantic retrieval reached Hit@1 of
+1.00 and hybrid retrieval 0.96; generated quizzes matched the requested difficulty mix
+in 12 of 12 cases; and the OKF export of a 6-chapter course (49 files, 41 concepts,
+51 prerequisite links) passed every structural check.
+
+\keywords{Adaptive Learning \and Learner Modelling \and Retrieval-Augmented Generation \and
+Knowledge Graphs \and Open Knowledge Format \and Local LLM Inference \and NVIDIA Nemotron.}
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+%======================================================================
+
+A university engineering student typically studies six or seven subjects per semester,
+each with its own syllabus, internal tests and end-term examination. Study material is
+abundant---lecture videos, shared PDFs and, increasingly, general-purpose AI
+chatbots---but direction is scarce: nothing tells the student which topic to revise
+first, which concepts they have actually understood, or how hard their next practice
+set should be. Marks are recorded per test rather than per topic, so the topic that
+is pulling a score down stays hidden, and each chat or study session starts from zero.
+
+General AI assistants now offer study features of their own. ChatGPT's Study Mode
+provides guided learning, quizzes and personalisation through memory~\cite{chatgptstudy},
+and Gemini's study notebooks diagnose knowledge gaps and track quiz progress~\cite{geministudy}.
+In these tools, however, the conversation (or the notebook) is the primary object and
+the learner's state is recalled context attached to it. StudySync inverts this: the
+\emph{student's structured academic state} is the primary object, and the chat is one
+interface onto it. This lets the system answer ``what does this student need next?''
+and not only ``what did this student ask?''.
+
+The contributions of this work are:
+\begin{enumerate}
+\item A per-student \textbf{context memory} kept as relational state (syllabus,
+  chapter status, answer-level responses with partial credit, sessions and goals) and
+  updated on every learning event, with an explicit evidence gate that separates
+  ``not yet studied'' from ``studied and weak''.
+\item \textbf{Memory-driven adaptive difficulty}: a deterministic rule maps the
+  student's last recorded accuracy on a topic to an easy/medium/hard mix, which is
+  pinned per question in the generation prompt and explained to the student in one
+  sentence.
+\item \textbf{Retrieval grounding over the student's own material}, combining BM25,
+  dense embeddings and graph expansion by reciprocal-rank fusion, with passages cited
+  in every mentor reply.
+\item A per-student \textbf{concept graph} extracted from the student's chapters and
+  exported as an \textbf{Open Knowledge Format (OKF v0.3)} bundle~\cite{okf2026}, carrying
+  the student's mastery as extension metadata.
+\item \textbf{Local inference on NVIDIA Nemotron}~\cite{nemotronfamily} behind a single
+  provider interface, with cloud failover and per-call logging, and an evaluation of
+  the working prototype.
+\end{enumerate}
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews related
+research and contemporary AI study tools. Section~\ref{sec:platform} presents the design
+goals, privacy model and architecture. Section~\ref{sec:impl} describes the
+implementation of each component. Section~\ref{sec:eval} reports measured results and
+their limitations, and Section~\ref{sec:conc} concludes.
+
+%======================================================================
+\section{Related Work}\label{sec:related}
+%======================================================================
+
+\textbf{Learner modelling and adaptivity.} Bloom's ``2 sigma'' result established the
+value of individual tutoring and motivated decades of work on approximating it at
+scale~\cite{bloom1984}. Bayesian Knowledge Tracing models mastery of each skill as a
+hidden state updated after every response~\cite{corbett1994}, and Deep Knowledge
+Tracing replaces it with a recurrent network trained on large interaction
+logs~\cite{piech2015}; Pel{\'a}nek surveys this family of learner models~\cite{pelanek2017}.
+Kabudi et al.\ find that adaptive systems work best when driven by several learner
+signals rather than test scores alone~\cite{kabudi2021}. StudySync deliberately uses a
+simpler, transparent model---partial-credit accuracy with an evidence gate---because it
+must work from the first student, without a training corpus, and every judgement must
+be explainable in one sentence.
+
+\textbf{LLMs in education and grounding.} Kasneci et al.\ discuss both the promise of
+large language models for education and the risks of unreliable, ungrounded
+answers~\cite{kasneci2023}. Retrieval-augmented generation conditions the model on
+passages retrieved from an external corpus~\cite{lewis2020}; StudySync applies it to the
+corpus that matters most for a student: their own syllabus books, notes and past
+papers. Classical lexical ranking (BM25)~\cite{robertson2009} and dense embeddings are
+complementary, and reciprocal-rank fusion is a simple, robust way to combine
+rankings~\cite{cormack2009}.
+
+\textbf{Graph-augmented retrieval.} GraphRAG builds an entity graph over a corpus and
+uses community summaries to answer global questions~\cite{edge2024}. StudySync uses a
+smaller, education-specific graph---concepts per chapter and the prerequisites between
+them---and uses it to pull in material a concept builds on. Instead of a bespoke
+format, the graph is serialised in Google's Open Knowledge Format, a vendor-neutral
+specification for knowledge that AI agents can read: one markdown file per concept,
+YAML frontmatter, and ordinary markdown links as graph edges~\cite{okf2026,okfblog2026}.
+
+\textbf{Memory for LLM agents.} MemGPT manages a hierarchy of context and external
+memory for long-running agents~\cite{packer2023}, and Generative Agents store and reflect
+over a natural-language memory stream~\cite{park2023}. These memories are textual and
+retrieved by relevance. StudySync's memory is instead a typed, relational record (every
+answer, its topic and its awarded fraction), so quantities such as topic accuracy are
+computed exactly rather than recalled.
+
+\textbf{Model-as-judge.} Using an LLM to grade free text is now common, but its
+reliability depends on the rubric and decoding settings~\cite{zheng2023}. StudySync uses
+the model only for open-ended work (writing questions, grading explanations, extracting
+concepts) behind schema validation, and keeps scoring, classification and difficulty
+selection deterministic.
+
+Table~\ref{tab:research} positions StudySync against these research directions.
+
+\begin{table}[t]
+\caption{Comparison with related research directions.}\label{tab:research}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Approach & Learner state & Retrieval & Knowledge structure & Inference \\
+\midrule
+BKT / DKT~\cite{corbett1994,piech2015} & per-skill mastery (probabilistic) & -- & fixed skill map & -- (no LLM) \\
+RAG~\cite{lewis2020} & none & dense passages & none & hosted / any \\
+GraphRAG~\cite{edge2024} & none & graph communities & entity graph (LLM-built) & hosted / any \\
+MemGPT, Gen.\ Agents~\cite{packer2023,park2023} & textual memory stream & memory retrieval & none & hosted \\
+\textbf{StudySync (proposed)} & \textbf{relational, per answer, partial credit} & \textbf{BM25 + dense + graph, RRF} & \textbf{concept graph as OKF v0.3} & \textbf{local Nemotron + failover} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Contemporary AI study tools.} Table~\ref{tab:tools} compares StudySync with
+widely used AI study tools, based on their public descriptions~\cite{chatgptstudy,geministudy,khanmigo}.
+Every individual capability---tutoring, quizzes, personalisation---exists somewhere;
+the difference lies in what each system treats as its primary object and in whether
+recorded evidence automatically changes what the student is served next.
+
+\begin{table}[t]
+\caption{Feature comparison with contemporary AI study tools (from public product
+descriptions; ``Partial'' marks capabilities that exist in a limited or prompt-dependent form).}\label{tab:tools}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Capability & StudySync (Proposed) & ChatGPT Study Mode & Gemini Study Notebooks & Khanmigo \\
+\midrule
+Primary object & student academic state & conversation & notebook & own curriculum \\
+University semester as data model & Yes & No & Partial & No \\
+Answer-level record per topic & Yes (partial credit) & No & Partial & Partial \\
+Difficulty set from recorded history & Yes (deterministic) & No & Partial & Yes \\
+Evidence gate before ``weak'' & Yes ($\geq$5 answers) & No & Partial & Partial \\
+Retrieval over student's own books & Yes (cited) & Partial & Partial & Partial \\
+Exportable knowledge graph & Yes (OKF v0.3) & No & No & No \\
+Past-paper pattern modelling & Yes & No & No & No \\
+Local, privacy-preserving inference & Yes (Nemotron) & No & No & No \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+%======================================================================
+\section{Proposed Platform}\label{sec:platform}
+%======================================================================
+
+\subsection{Design Goals}
+\begin{enumerate}
+\item \textbf{Memory first}: every learning event writes to a durable, structured
+  per-student record, and every intelligent feature reads from it.
+\item \textbf{Deterministic where fairness matters}: scoring, accuracy, weak/strong
+  classification and difficulty selection are rules over recorded numbers; the model
+  is used only for open-ended work, behind schema validation.
+\item \textbf{Grounded answers}: mentor answers are built from the student's own
+  material and cite it.
+\item \textbf{Portable knowledge}: the student's concept graph is exported in an open,
+  vendor-neutral format.
+\item \textbf{Privacy and cost}: inference runs locally, so academic memory need not be
+  sent to a third party and cost does not grow with usage.
+\end{enumerate}
+
+\subsection{Privacy Model}
+The most sensitive asset is the context memory itself: a complete record of one
+student's academic weaknesses. Passwords are stored only as Argon2 hashes, access uses
+short-lived JWTs with refresh tokens, and every query, memory read and retrieval is
+filtered to the authenticated student, so retrieval can only surface material that the
+same student uploaded. With inference served locally on Nemotron, memory-bearing
+prompts are processed on the institution's own hardware. Cloud providers remain only as
+a configurable failover.
+
+\subsection{Architecture}
+The system has five layers (Fig.~\ref{fig:arch}). The client is a React/TypeScript
+single-page application; the API layer is FastAPI~\cite{fastapi} with Pydantic v2
+validation; the context memory sits at the centre; services implement analytics,
+difficulty, quiz generation, grading, retrieval and the knowledge graph; and the data
+and inference layer holds PostgreSQL and a single abstract \texttt{LLMService}
+interface behind which Nemotron, other local models and cloud providers are
+interchangeable.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/architecture.png}
+\caption{StudySync architecture. The per-student context memory (layer 3) is the centre
+of gravity; inference (layer 5b) is a replaceable layer behind one interface, served
+locally on NVIDIA Nemotron in the PC build.}\label{fig:arch}
+\end{figure}
+
+\subsection{Workflow}
+A student registers and enrols (course, year, semester). They upload a textbook PDF;
+its chapters become syllabus topics, and their text is indexed for retrieval and
+analysed into a concept graph. They study a chapter, take a quiz generated at a
+difficulty chosen from their record, and receive objective scores immediately while
+short answers are graded with partial credit in the background. Every answer updates
+topic accuracy and the weak/strong classification, which in turn shapes the next quiz
+and the mentor's emphasis. Questions to the mentor are answered from retrieved
+passages of their own material, combined with their memory.
+
+%======================================================================
+\section{Implementation Details}\label{sec:impl}
+%======================================================================
+
+\subsection{Platform Interface}
+The client is built with React, Vite, TypeScript, TanStack Query and Tailwind CSS. The backend uses Python~3.12,
+FastAPI, SQLAlchemy~2.0 and Alembic (25 versioned migrations). The dashboard
+(Fig.~\ref{fig:dash}) is a decision surface rather than a report: it shows syllabus
+progress, recent scores, today's plan and evidence-backed weak topics.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/dashboard.png}
+\caption{Student dashboard. Weak topics (Process Synchronization 40\%, Deadlocks 20\%)
+are computed from answer-level records, not entered by hand.}\label{fig:dash}
+\end{figure}
+
+\subsection{Per-Student Context Memory}
+The memory is a set of relational tables keyed to the student and updated by events
+(Table~\ref{tab:memory}). For a topic $t$ with graded responses $R_t$ and awarded
+fractions $a_r \in [0,1]$, accuracy is
+\begin{equation}
+\mathrm{Acc}(t) = \frac{100}{|R_t|}\sum_{r \in R_t} a_r ,
+\end{equation}
+so a half-correct explanation contributes $0.5$ rather than $0$. Responses still awaiting
+grading are excluded, so a pending answer never silently lowers accuracy. A topic is
+classified \emph{insufficient data} below five graded answers, \emph{weak} below 60\%
+and \emph{strong} otherwise; the gate prevents the system from calling a student weak
+on the strength of one wrong answer, and keeps ``not studied'' distinct from ``studied
+and weak'' (Fig.~\ref{fig:analytics}).
+
+\begin{table}[t]
+\caption{Event-driven memory updates.}\label{tab:memory}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llll@{}}
+\toprule
+Event & Written to memory & Recomputed & Changes what the student sees \\
+\midrule
+Quiz submitted & every answer, awarded fraction & topic accuracy, classification & next quiz mix, mentor emphasis \\
+Short answer graded & fraction replaces ``pending'' & attempt score, accuracy & as above \\
+Study session ended & minutes, events, topic & hours studied & study lock, dashboard \\
+Chapter opened / completed & status (only upgraded) & subject progress & not-studied vs.\ weak \\
+Material uploaded & chapter text, pages & chunks, embeddings & mentor passages, citations \\
+Concept map built & concepts, prerequisite names & prerequisite edges & graph retrieval, OKF export \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/analytics.png}
+\caption{Topic analytics from the context memory: two weak topics, two strong, one
+developing; Virtual Memory has no answers and is therefore not classified.}\label{fig:analytics}
+\end{figure}
+
+\subsection{Memory-Driven Adaptive Difficulty}
+Before a quiz is generated, the difficulty service reads the student's most recent
+completed attempt with graded answers on that topic and selects a band
+(Table~\ref{tab:bands}). The mix is defined per ten questions and scaled to the
+configured quiz length by largest remainder, with ties resolved toward the easier
+level so rounding never makes a set harder than its band intends. The generation
+prompt then pins a difficulty to every question slot (``Question~1: easy, \ldots''),
+so the model writes to the target instead of choosing its own. The band, target mix
+and a one-sentence reason are stored with the quiz and shown to the student
+(Fig.~\ref{fig:adaptive}).
+
+\begin{table}[t]
+\caption{Difficulty bands. Mixes are easy/medium/hard per 10 questions and as scaled for
+the default 5-question quiz.}\label{tab:bands}
+\centering
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Last accuracy & Band & Mix /10 & Mix /5 & Intent \\
+\midrule
+no history & baseline & 4/4/2 & 2/2/1 & find the level \\
+$<40\%$ & eased & 7/3/0 & 4/1/0 & rebuild fundamentals \\
+40--60\% & slightly eased & 5/4/1 & 3/2/0 & consolidate \\
+60--80\% & hold & 3/5/2 & 2/2/1 & keep it challenging \\
+$\geq 80\%$ & raised & 1/4/5 & 1/2/2 & stretch the student \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/adaptive_quiz.png}
+\caption{Adaptive difficulty in the running system: after scoring 20\% on Deadlocks,
+the next set is generated at 4 easy, 1 medium and 0 hard questions, and the reason is
+shown to the student.}\label{fig:adaptive}
+\end{figure}
+
+\subsection{Retrieval-Augmented Mentor}
+Uploaded material (Fig.~\ref{fig:pipeline}) is extracted from the PDF text layer when
+one exists, and otherwise by OCR (Tesseract~\cite{smith2007}) or a vision model. A
+\texttt{document\_chunk} index holds overlapping chunks (1200 characters with 200 of
+overlap) of every chapter, Study Mode page and imported past paper. The index is kept
+in sync lazily: each source is hashed, and only changed sources are re-chunked, so no
+write path can leave it stale. Embeddings are computed in the background, either by a
+local OpenAI-compatible \texttt{/embeddings} endpoint (e.g.\ nomic-embed-text~\cite{nomic2024})
+or by Gemini embeddings~\cite{geminiembed}; until they exist, keyword ranking alone serves
+queries.
+
+For a question $q$, three rankings are produced: BM25 over chunk text~\cite{robertson2009},
+keeping hits scoring at least 20\% of the best; cosine similarity of embeddings,
+keeping hits within 0.10 of the best match (same-subject material clusters at
+0.5--0.7 cosine, so an absolute floor admits everything); and a graph ranking described
+in Section~\ref{sec:okf}. They are combined by reciprocal-rank fusion~\cite{cormack2009},
+\begin{equation}
+\mathrm{score}(d) = \sum_{i} \frac{1}{k + \mathrm{rank}_i(d)}, \qquad k = 60,
+\end{equation}
+and the top passages are inserted into the prompt as \texttt{[S1]}\ldots\texttt{[Sn]}
+with an instruction to cite them. The sources are stored with the reply and shown
+under it (Fig.~\ref{fig:mentor}). The context memory decides \emph{how} to answer
+(depth, emphasis, the student's weak topics and goals); the passages decide \emph{what}
+to answer from.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/pipeline.png}
+\caption{Ingestion, indexing and grounded answering. Retrieval and the knowledge graph
+are built from the same extracted material.}\label{fig:pipeline}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/mentor_rag.png}
+\caption{A mentor reply grounded in the student's own textbook, with the cited
+passages, chapters and page numbers listed under ``From your material''.}\label{fig:mentor}
+\end{figure}
+
+\subsection{Knowledge Graph and Open Knowledge Format}\label{sec:okf}
+For each chapter with text, the model lists 3--8 key concepts, a one-sentence
+description of each, and their prerequisites, returning strict JSON that is validated
+before storage. Concept names from earlier chapters of the same subject are supplied
+in the prompt, so the model can name them exactly and prerequisite links cross chapter
+boundaries. Prerequisites are stored by name and resolved when the graph is read, so a
+link appears as soon as the chapter that teaches its target is analysed
+(Fig.~\ref{fig:graph}).
+
+The graph serves two purposes. First, \emph{graph-guided retrieval}: when a question
+names a concept, chunks from the chapter teaching it (weight 1.0) and from chapters
+teaching its prerequisites (weight 0.5) form an additional ranking for fusion. Second,
+\emph{export}: the graph is written as an OKF v0.3 bundle~\cite{okf2026}. The bundle-root
+\texttt{index.md} declares \texttt{okf\_version: "0.3"}; each subject, chapter and
+concept is a markdown file whose path is its identity; provenance is recorded in
+\texttt{sources} and \texttt{generated} with RFC~3339 timestamps; relationships are
+markdown links whose kind (``Builds on'') is stated in prose, as v0.3 links are
+untyped; and the student's mastery is carried in \texttt{x-studysync-} extension keys.
+Because concepts are machine-extracted and unreviewed, they are marked
+\texttt{status: draft} and no human verification is claimed. Listing~\ref{lst:okf}
+shows a concept file from the exported bundle, and Fig.~\ref{fig:books} the student-facing
+control.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/knowledge_graph.png}
+\caption{Concept graph extracted from a six-chapter Operating Systems textbook:
+41 concepts and 51 prerequisite links, 13 of which cross chapters (red).}\label{fig:graph}
+\end{figure}
+
+\begin{lstlisting}[caption={Concept file \texttt{operating-systems/concepts/deadlock.md} from the exported OKF bundle.},label={lst:okf}]
+---
+type: Concept
+title: Deadlock
+description: A situation where a set of processes are each waiting
+  indefinitely for resources held by others in the set.
+tags: [Operating Systems, 'Chapter 4: Deadlocks']
+sources:
+- id: chapter-text
+  title: 'Operating Systems, Chapter 4: Deadlocks'
+  resource: /operating-systems/04-deadlocks.md
+generated: {by: studysync-concept-extractor/1.0, at: '2026-11-26T09:55:20Z'}
+status: draft
+---
+# Deadlock
+A situation where a set of processes ... [^chapter-text]
+Taught in [Chapter 4: Deadlocks](../04-deadlocks.md).
+# Prerequisites
+* Builds on [Process](./process.md)
+* Builds on [Resource Allocation](./resource-allocation.md)
+\end{lstlisting}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/books_concept_map.png}
+\caption{Books page with the concept-map panel: the graph is built on request and
+exported as an OKF v0.3 bundle.}\label{fig:books}
+\end{figure}
+
+\subsection{Local Inference with NVIDIA Nemotron}
+All model calls go through one abstract \texttt{LLMService} interface with three
+operations: generate, chat and document extraction. In the PC build, the interface is
+served by \textbf{NVIDIA Nemotron}~\cite{nemotronfamily,nemotron4} running locally through
+an OpenAI-compatible endpoint. For every request, the context builder assembles that
+student's memory---enrolment, syllabus progress, weak and strong topics with their
+accuracy, active goals---together with the retrieved passages and the question, and
+Nemotron answers from this per-user context. Personalisation therefore comes from the
+memory and retrieval at prompt time, with no fine-tuning, and the same model serves
+every student while each answer is shaped by that student's record.
+
+Providers are composed as layers: a failover wrapper switches to the next provider when
+one fails (local first, then cloud), and a logging wrapper records provider, method,
+latency and outcome for every call without changes to call sites. Two safeguards came
+from measurement. Grading runs at temperature~0, because at the provider default (0.2)
+the same answer sheet received totals ranging from 5 to 8 out of 10 across five runs;
+and arithmetic is computed by SymPy~\cite{sympy2017} and injected into the prompt, because
+the small local model mis-computed a simple area and perimeter. During evaluation we
+also found that an overloaded cloud provider could hold a request for 14~minutes; cloud
+requests now time out after 60~seconds and fail over immediately.
+
+On the Mac development build, where Nemotron is not deployed, the same interface is
+served by Qwen2.5-3B-Instruct~\cite{qwen25} via Ollama on CPU only; Table~\ref{tab:local}
+reports those measurements as a lower bound for commodity hardware.
+
+\begin{table}[t]
+\caption{Measured CPU-only local inference on the Mac development build
+(Qwen2.5-3B-Instruct, Apple M4, 16\,GB, GPU offload disabled).}\label{tab:local}
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Task & Wall time & Tokens & tok/s \\
+\midrule
+Quiz generation (5 questions) & 9.6\,s & 255 & 31.6 \\
+Short-answer grading & 1.8\,s & 18 & 34.5 \\
+Mentor reply & 3.1\,s & 85 & 32.7 \\
+Long explanation (400 words) & -- & 889 & 22.2 \\
+\midrule
+Peak model memory (\texttt{num\_ctx} 4096) & \multicolumn{3}{r}{3.1\,GB} \\
+Application core (model + DB + API) & \multicolumn{3}{r}{$\approx$3.2\,GB} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Evaluation}\label{sec:eval}
+%======================================================================
+
+All results below were measured on the working prototype. Retrieval, difficulty and
+knowledge-graph experiments use a synthetic six-chapter Operating Systems textbook
+(about 5{,}800 characters) and a demonstration student account, so that no real
+student data was used. The codebase has 398 automated backend tests and 40 frontend
+tests, run against an in-memory database with the inference interface stubbed.
+
+\subsection{Retrieval}
+We wrote 24 questions, four per chapter: two using the textbook's wording
+(\emph{literal}) and two paraphrased to share few words with it (\emph{paraphrased},
+e.g.\ ``Why can a group of programs end up stuck forever waiting on each other?'').
+The book was chunked at 400 characters (22 chunks) and each question run under four
+configurations with $k=4$. Hit@1 is the fraction of questions whose top passage comes
+from the target chapter; precision@$k$ is the fraction of returned passages from it.
+
+\begin{table}[t]
+\caption{Retrieval on 24 questions over the synthetic textbook.}\label{tab:retrieval}
+\centering
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Configuration & Hit@1 & MRR & Hit@1 (para.) & Prec@$k$ & Prec@$k$ (literal) \\
+\midrule
+Keyword (BM25) & 0.75 & 0.85 & 0.58 & 0.60 & 0.71 \\
+Semantic (embeddings) & \textbf{1.00} & \textbf{1.00} & \textbf{1.00} & \textbf{0.80} & 0.88 \\
+Hybrid (RRF) & 0.96 & 0.96 & 0.92 & 0.67 & 0.79 \\
+Hybrid + graph & 0.92 & 0.94 & 0.83 & 0.72 & \textbf{0.90} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/retrieval_eval.png}
+\caption{Retrieval quality by configuration (values from Table~\ref{tab:retrieval}).}\label{fig:retrieval}
+\end{figure}
+
+Table~\ref{tab:retrieval} and Fig.~\ref{fig:retrieval} show that keyword search alone
+fails on paraphrased questions (Hit@1 0.58), which is the case that matters for
+students who do not yet know the textbook's vocabulary. Embeddings resolve all of them.
+On this small corpus, unweighted fusion \emph{lowered} precision relative to semantic
+retrieval alone, because keyword hits that share only common words enter the fused
+list; graph expansion raised precision on literal questions (0.79 to 0.90) but
+slightly reduced Hit@1 on paraphrased ones. We report these as findings rather than
+tune them away: they motivate weighted fusion and a learned relevance cutoff as future
+work. Scoring cost is small: retrieval over the largest real index (707 chunks) took a
+median of 37.7\,ms, and 22.0\,ms at 342 chunks, excluding the query-embedding call
+(median 434\,ms to the hosted embedder over 60 logged calls).
+
+\subsection{Adaptive Difficulty}
+We requested three quizzes per band (15 in total) through the production prompt.
+Twelve were generated; the other three failed because both cloud providers' free-tier
+limits were exhausted, a failure mode that local inference avoids. In all 12 generated
+quizzes the model's difficulty labels matched the target mix exactly, slot by slot
+(median generation time 2.4\,s). Two caveats apply. First, label compliance is not
+measured difficulty: one ``easy'' question in an eased set reads as moderately hard, so
+true difficulty needs human rating. Second, at five questions per quiz the
+\emph{hold} band rounds to the same 2/2/1 mix as \emph{baseline}
+(Table~\ref{tab:bands}); longer quizzes separate the bands more finely.
+
+\subsection{Knowledge Graph and OKF Export}
+On the six-chapter book the extractor produced 41 concepts and 51 prerequisite links,
+13 of them across chapters, with 2 prerequisites naming concepts the book does not
+cover (kept as unresolved prose). In an ablation on a three-chapter version, extraction
+\emph{without} the earlier chapters' concept names produced 17 links and none across
+chapters; supplying them produced 31 links, 11 across chapters, with the same 19
+concepts. The exported bundle has 49 files (a root index, a subject index, 6 chapter and
+41 concept files, 31.8\,KB); every file except the indexes carries a \texttt{type}, all
+frontmatter parses as YAML, timestamps are RFC~3339, and all markdown links resolve
+inside the bundle.
+
+\subsection{Inference Reliability}
+Across 166 logged cloud calls during development, median latency was 2.1--2.5\,s for
+generation and 4.2--7.6\,s for chat, with 90th percentiles of 8.7--10.7\,s; document
+extraction of a full book took a median of 8.4--76\,s depending on the key and tier.
+Rate limits and overload, not model quality, caused every failure we observed, which
+supports serving the memory-bearing workload locally on Nemotron.
+
+\subsection{Threats to Validity}
+The retrieval and difficulty experiments are small and use one synthetic subject, so
+they demonstrate behaviour rather than establish general accuracy. No study with real
+students has been run yet, so learning outcomes, grading agreement with teachers, and
+the usefulness of graph-guided retrieval on large courses remain open.
+Nemotron-specific latency and quality are not reported here; the measured local
+numbers come from the Mac build's substitute model.
+
+%======================================================================
+\section{Conclusions}\label{sec:conc}
+%======================================================================
+
+StudySync treats the student's academic state, not the conversation, as the primary
+object of an AI study tool. A structured, per-student context memory drives
+evidence-gated weakness detection and deterministic, explainable difficulty
+adaptation; retrieval over the student's own material grounds every mentor answer in
+cited passages; a concept graph links chapters by prerequisite and travels as an open
+OKF bundle; and Nemotron, served locally, answers each student from their own memory
+without that memory leaving the institution. Measurements on the working prototype
+show that the pieces behave as designed and also where they fall short: unweighted
+fusion and graph expansion need tuning, and label compliance is not yet measured
+difficulty. Future work includes a classroom pilot measuring learning gains and
+grading agreement, weighted rank fusion, human review of extracted concepts (which
+OKF's verification metadata can record), and reporting Nemotron's latency and quality
+on the PC build.
+
+\subsubsection*{Acknowledgments.}
+% TODO: add the name of your faculty guide here, as in the Wraith paper.
+The authors thank the faculty of the School of Computer Science Engineering \&
+Technology, Bennett University, for their guidance and feedback.
+
+\subsubsection*{Disclosure of Interests.}
+The authors have no competing interests to declare that are relevant to the content
+of this article.
+
+\bibliographystyle{splncs04}
+\bibliography{refs}
+
+\end{document}

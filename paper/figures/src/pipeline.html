@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>.flow{display:flex;align-items:stretch;gap:8px}.flow .layer{flex:1;margin:0}.h{font-size:22px;align-self:center;color:#555}.cap{font-size:12px;color:#555;margin-top:4px}</style></head><body><div class="fig" id="fig">
+<div class="flow">
+<div class="layer"><div class="lt">Student material</div><div class="ls">textbook PDF, notes, past papers, phone photos</div></div><div class="h">&rarr;</div>
+<div class="layer"><div class="lt">Extraction</div><div class="ls">PDF text layer &rarr; outline / heading parser; scans &rarr; OCR (Tesseract) or vision model</div></div><div class="h">&rarr;</div>
+<div class="layer"><div class="lt">Structure</div><div class="ls">subject &rarr; chapter &rarr; page ranges (reviewed by the student)</div></div>
+</div>
+<div class="arrow">&darr;</div>
+<div class="flow">
+<div class="layer mem"><div class="lt">Retrieval index (RAG)</div><div class="ls">content-hash sync &middot; overlapping chunks (1200 / 200 chars) &middot; embeddings in background &middot; per-student scope</div></div>
+<div class="layer accent"><div class="lt">Knowledge graph &rarr; OKF v0.3</div><div class="ls">model extracts concepts + prerequisites per chapter, given earlier chapters' concepts &middot; exported as markdown + YAML bundle</div></div>
+</div>
+<div class="arrow">&darr; question</div>
+<div class="flow">
+<div class="layer"><div class="lt">Hybrid ranking</div><div class="ls">BM25 (&ge;20% of best) + cosine (within 0.10 of best) + graph expansion to prerequisite chapters &rarr; reciprocal-rank fusion</div></div><div class="h">&rarr;</div>
+<div class="layer mem"><div class="lt">Prompt assembly</div><div class="ls">context memory (how to answer) + passages [S1..Sn] (what to answer from) + SymPy-verified arithmetic</div></div><div class="h">&rarr;</div>
+<div class="layer accent"><div class="lt">Nemotron (local)</div><div class="ls">cited, level-appropriate answer; sources stored with the message</div></div>
+</div></div></body></html>

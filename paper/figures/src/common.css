@@ -1,0 +1,14 @@
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Helvetica Neue",Arial,sans-serif;background:#fff;color:#1a1a1a;padding:24px}
+.fig{width:1100px}
+.layer{border:1.5px solid #333;border-radius:6px;padding:10px 14px;margin:0 auto}
+.lt{font-weight:700;font-size:15px;letter-spacing:.02em}
+.ls{font-size:13px;color:#444;margin-top:3px}
+.arrow{text-align:center;font-size:20px;line-height:22px;color:#555}
+.row{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
+.chip{border:1px solid #888;border-radius:4px;padding:5px 8px;font-size:12.5px;background:#f6f6f6}
+.accent{background:#eef1fb;border-color:#3b4fb8}
+.accent .lt{color:#22328a}
+.mem{background:#fff7e8;border-color:#b8741a}
+.mem .lt{color:#7a4a08}
+.mono{font-family:Menlo,monospace;font-size:12px}
