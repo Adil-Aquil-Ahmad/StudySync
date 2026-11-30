@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     local_llm_base_url: str = ""
     local_llm_model: str = ""
     prefer_local_llm: bool = True
+    # Upper bound on a single cloud model request before failing over to the next provider.
+    llm_request_timeout_seconds: float = 60.0
 
     # CPU inference pays for every token in wall-clock time, so the sizes that drive
     # prompt length and output length are configurable per machine rather than fixed.

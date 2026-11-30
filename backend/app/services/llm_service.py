@@ -104,8 +104,15 @@ class GeminiProvider(LLMService):
         key = api_key if api_key is not None else self._settings.gemini_api_key
         if key:
             from google import genai
+            from google.genai import types
 
-            self._client = genai.Client(api_key=key)
+            # Without a timeout an overloaded Gemini can hold a request open for minutes
+            # (one call was measured at 14 minutes). That blocks a server worker and, under
+            # --reload, stalls the whole server until it returns.
+            self._client = genai.Client(
+                api_key=key,
+                http_options=types.HttpOptions(timeout=int(self._settings.llm_request_timeout_seconds * 1000)),
+            )
 
     def _require_client(self):
         if self._client is None:
@@ -117,6 +124,7 @@ class GeminiProvider(LLMService):
     def _generate_content_with_retry(self, **kwargs):
         import time
 
+        import httpx
         from google.genai import errors
 
         client = self._require_client()
@@ -135,6 +143,12 @@ class GeminiProvider(LLMService):
                         "Gemini's free-tier daily request limit has been reached. Try again tomorrow."
                     ) from exc
                 raise RuntimeError(f"Gemini request failed: {exc.message or exc.status}") from exc
+            except httpx.TimeoutException as exc:
+                # A timed-out call is not retried here: the failover wrapper catches the
+                # RuntimeError and moves to the next provider straight away.
+                raise RuntimeError(
+                    f"Gemini did not respond within {self._settings.llm_request_timeout_seconds:g} seconds."
+                ) from exc
             except errors.ServerError as exc:
                 # Gemini's free/shared model tier occasionally returns transient 5xx
                 # ("high demand") errors - retry a couple of times before giving up.

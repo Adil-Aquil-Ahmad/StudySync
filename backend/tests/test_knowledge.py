@@ -39,6 +39,9 @@ CONCEPTS = {
 @pytest.fixture(autouse=True)
 def no_real_embedder(monkeypatch):
     monkeypatch.setattr("app.services.embedding_service.get_embedder", lambda: None)
+    # The embedder logs each call through its own DB session, which in tests is the real
+    # database; keep test runs out of the Model Analytics data.
+    monkeypatch.setattr("app.services.embedding_service._log_call", lambda *a, **k: None)
 
 
 class ConceptLLM:

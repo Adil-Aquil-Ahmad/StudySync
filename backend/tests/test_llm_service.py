@@ -144,3 +144,29 @@ def test_gemini_chat_builds_a_request_without_error(monkeypatch):
     reply = provider.chat([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}], "ctx")
     assert reply == "ok"
     assert [c.role for c in captured["contents"]] == ["user", "model"]
+
+
+def test_gemini_timeout_becomes_runtime_error_so_failover_moves_on(monkeypatch):
+    """Regression: with no timeout an overloaded Gemini held a request for 14 minutes."""
+    import httpx
+
+    from app.services.llm_service import GeminiProvider
+
+    provider = GeminiProvider(api_key="test-key")
+    calls = []
+
+    def hang(**kwargs):
+        calls.append(1)
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(provider._client.models, "generate_content", hang)
+    with pytest.raises(RuntimeError, match="did not respond within"):
+        provider.generate("p", "c")
+    assert len(calls) == 1  # not retried: failover takes over
+
+
+def test_gemini_client_is_created_with_a_request_timeout():
+    from app.services.llm_service import GeminiProvider
+
+    provider = GeminiProvider(api_key="test-key")
+    assert provider._client._api_client._http_options.timeout == 60_000

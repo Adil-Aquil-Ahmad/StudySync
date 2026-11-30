@@ -34,6 +34,9 @@ TCP_TEXT = (
 def no_real_embedder(monkeypatch):
     """Keep tests offline: no embedding provider unless a test installs a fake one."""
     monkeypatch.setattr("app.services.embedding_service.get_embedder", lambda: None)
+    # The embedder logs each call through its own DB session, which in tests is the real
+    # database; keep test runs out of the Model Analytics data.
+    monkeypatch.setattr("app.services.embedding_service._log_call", lambda *a, **k: None)
 
 
 def _student(db_session, email):
