@@ -1,4 +1,4 @@
-# SIH-207 — AI Student Mentor
+# StudySync — AI Student Mentor
 
 ## Student Innovation - Smart Education
 
