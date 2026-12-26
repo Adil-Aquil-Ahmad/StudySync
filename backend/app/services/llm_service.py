@@ -168,7 +168,10 @@ class GeminiProvider(LLMService):
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=context,
-                max_output_tokens=4096,
+                # A full question paper (20 questions, each with an answer key and marking
+                # points) can run past 4096 tokens and come back as truncated, unparseable
+                # JSON. This is only a ceiling - short replies still stop when they are done.
+                max_output_tokens=16384,
                 **({"temperature": temperature} if temperature is not None else {}),
                 # newer flash models "think" by default, spending hidden reasoning tokens out of
                 # max_output_tokens before writing the visible answer - for JSON/short answers this

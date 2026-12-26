@@ -27,6 +27,7 @@ from app.services.answer_grading_service import grade_pending_responses
 from app.services.llm_service import get_llm_service
 from app.core.config import get_settings
 from app.services.difficulty_service import plan_for_topic
+from app.services.audience import describe_audience
 from app.services.quiz_generation_service import generate_quiz_questions
 from app.services.topic_progress_service import mark_topic_in_progress_if_new
 
@@ -55,7 +56,14 @@ def generate_quiz(
 
     llm = get_llm_service()
     try:
-        generated = generate_quiz_questions(llm, topic.title, topic.description or "", plan.slots())
+        generated = generate_quiz_questions(
+            llm,
+            topic.title,
+            topic.description or "",
+            plan.slots(),
+            content=topic.content,
+            audience=describe_audience(db, current.id, subject),
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

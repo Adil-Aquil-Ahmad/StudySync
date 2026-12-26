@@ -32,6 +32,7 @@ from app.services.paper_marking_service import (
     transcribe_pages,
 )
 from app.services.paper_pdf_service import build_paper_pdf
+from app.services.audience import describe_audience
 from app.services.question_paper_service import (
     extract_question_paper_from_file,
     generate_paper_from_blueprint,
@@ -194,11 +195,15 @@ def generate_paper(
             detail="Add at least one chapter to this subject before generating a paper.",
         )
 
+    audience = describe_audience(db, current.id, subject)
+
     if payload.blueprint is not None:
         # Build to the given marking scheme - no past papers required.
         blueprint = payload.blueprint
         try:
-            parsed = generate_paper_from_blueprint(llm, subject, payload.paper_type, blueprint, selected_topics)
+            parsed = generate_paper_from_blueprint(
+                llm, subject, payload.paper_type, blueprint, selected_topics, audience=audience
+            )
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -233,7 +238,7 @@ def generate_paper(
 
     try:
         parsed = generate_paper_from_pattern(
-            llm, subject, payload.paper_type, past_papers, selected_topics
+            llm, subject, payload.paper_type, past_papers, selected_topics, audience=audience
         )
     except Exception as exc:
         raise HTTPException(

@@ -129,6 +129,8 @@ def generate_paper_from_pattern(
     paper_type: str,
     past_papers: list[QuestionPaper],
     topics=None,
+    *,
+    audience: str = "a student",
 ) -> ParsedQuestionPaper:
     # `topics` is the set of chapters actually in this exam; falling back to the whole
     # subject would put dropped chapters back into the paper.
@@ -151,7 +153,8 @@ def generate_paper_from_pattern(
         topics_block=topics_block,
         past_papers_block=past_papers_block,
     )
-    raw = llm.generate(prompt, "You are an exam-writing assistant for a university course.")
+    prompt = _with_level(prompt, audience)
+    raw = llm.generate(prompt, f"You are an experienced examiner writing a question paper for {audience}.")
     return _parse_json_response(raw, "Could not parse the generated question paper as JSON")
 
 
@@ -222,14 +225,28 @@ def _topics_block_with_content(topics) -> str:
             label += f" - {topic.description}"
         lines.append(label)
         if topic.content:
-            excerpt = topic.content[:CONTENT_EXCERPT_CHARS].strip()
-            suffix = " [...]" if len(topic.content) > CONTENT_EXCERPT_CHARS else ""
-            lines.append(f"  Content: {excerpt}{suffix}")
+            from app.services.quiz_generation_service import sample_chapter_text
+
+            # Sampled from across the chapter: the first 2000 characters of a school
+            # textbook chapter are usually its opening story, not the concepts.
+            lines.append(f"  Content: {sample_chapter_text(topic.content, CONTENT_EXCERPT_CHARS)}")
     return "\n".join(lines)
 
 
+def _with_level(prompt: str, audience: str) -> str:
+    from app.services.audience import level_rules
+
+    return f"STUDENT LEVEL (this overrides anything below that conflicts with it):\n{level_rules(audience)}\n\n{prompt}"
+
+
 def generate_paper_from_blueprint(
-    llm: LLMService, subject: Subject, paper_type: str, blueprint: QuestionPaperBlueprint, topics
+    llm: LLMService,
+    subject: Subject,
+    paper_type: str,
+    blueprint: QuestionPaperBlueprint,
+    topics,
+    *,
+    audience: str = "a student",
 ) -> ParsedQuestionPaper:
     scheme_block = "\n".join(
         f"- {entry.count} question(s) worth {entry.marks:g} mark(s) each = {entry.subtotal:g} marks"
@@ -251,5 +268,8 @@ def generate_paper_from_blueprint(
         topics_block=_topics_block_with_content(topics),
         instructions_block=instructions_block,
     )
-    raw = llm.generate(prompt, "You are an experienced examiner writing a question paper to a fixed marking scheme.")
+    prompt = _with_level(prompt, audience)
+    raw = llm.generate(
+        prompt, f"You are an experienced examiner writing a question paper for {audience} to a fixed marking scheme."
+    )
     return _parse_json_response(raw, "Could not parse the generated question paper as JSON")
