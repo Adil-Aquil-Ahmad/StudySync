@@ -1,0 +1,17 @@
+#!/bin/sh
+# StudySync guard - started at every sign-in from /etc/xdg/autostart.
+#
+# Runs inside the desktop session (so it can open windows) and reopens StudySync
+# within a minute whenever it is not running. StudySync itself decides whether to
+# show: launched with --watchdog it quits straight away if today's study is done,
+# the lock is off, or a parent PIN unlocked the day.
+APP=/opt/StudySync/studysync
+
+sleep 15  # let the desktop finish starting
+while true; do
+  # Matches the app and its helper processes, not this script or the bundled server.
+  if ! pgrep -u "$(id -u)" -f "^$APP( |$)" >/dev/null 2>&1; then
+    "$APP" --watchdog >/dev/null 2>&1 &
+  fi
+  sleep 60
+done

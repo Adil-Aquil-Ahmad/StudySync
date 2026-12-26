@@ -11,7 +11,8 @@
     "build:mac": "electron-builder --mac",
     "test": "node --test test/*.test.js",
     "build:server": "cd ../backend && pyinstaller --noconfirm studysync-server.spec",
-    "build:web": "cd ../frontend && VITE_API_BASE_URL=/api npx vite build"
+    "build:web": "cd ../frontend && VITE_API_BASE_URL=/api npx vite build",
+    "build:linux": "electron-builder --linux deb --publish never"
   },
   "devDependencies": {
     "electron": "^33.4.11",
@@ -49,13 +50,51 @@
       {
         "from": "../frontend/dist",
         "to": "web"
+      },
+      {
+        "from": "build/linux",
+        "to": "linux",
+        "filter": [
+          "studysync-guard",
+          "studysync-guard.desktop",
+          "strict-mode.sh"
+        ]
       }
     ],
     "directories": {
       "output": "release"
+    },
+    "linux": {
+      "target": "deb",
+      "executableName": "studysync",
+      "category": "Education",
+      "maintainer": "StudySync <studysync@users.noreply.github.com>",
+      "synopsis": "Study first: a daily study lock with quizzes from your own textbooks",
+      "artifactName": "StudySync-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "afterInstall": "build/linux/after-install.sh",
+      "afterRemove": "build/linux/after-remove.sh",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "procps"
+      ]
     }
   },
   "allowScripts": {
     "electron@33.4.11": true
-  }
+  },
+  "author": {
+    "name": "StudySync",
+    "email": "studysync@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/Adil-Aquil-Ahmad/StudySync"
 }

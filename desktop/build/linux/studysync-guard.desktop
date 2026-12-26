@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=StudySync
+Comment=Opens StudySync at sign-in and keeps the daily study lock running
+Exec=/opt/StudySync/resources/linux/studysync-guard
+Icon=studysync
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
