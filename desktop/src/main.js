@@ -1,9 +1,22 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, dialog } = require("electron");
 const path = require("node:path");
+const crypto = require("node:crypto");
+const os = require("node:os");
 const { verifyOverrideCode } = require("./override");
+const machineConfig = require("./config");
+const { startServer, stopServer } = require("./server");
 
-/** Where the web app lives. Dev points at Vite; production at the deployed app. */
-const APP_URL = process.env.STUDYSYNC_URL || "http://localhost:5173";
+/**
+ * Development: `npm run dev` sets STUDYSYNC_URL to the Vite server and the shell just
+ * wraps it. Installed builds leave it unset and run their own local server instead.
+ */
+const DEV_URL = process.env.STUDYSYNC_URL || "";
+
+let config = { setupDone: false };
+
+// Lets a test run keep its config and database away from a real install.
+if (process.env.STUDYSYNC_USER_DATA) app.setPath("userData", process.env.STUDYSYNC_USER_DATA);
+let setupWindow = null;
 
 const POLL_INTERVAL_MS = 20_000;
 
@@ -42,6 +55,7 @@ const BLOCKED_SHORTCUTS = [
 const WATCHDOG = process.argv.includes("--watchdog");
 
 let mainWindow = null;
+let appUrl = DEV_URL;
 let pollTimer = null;
 let locked = false;
 let consecutiveUnreachable = 0;
@@ -56,7 +70,7 @@ let refocusTimer = null;
 // A watchdog launch waits for its first lock answer before showing anything.
 let watchdogPending = WATCHDOG;
 
-function createWindow() {
+function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -68,7 +82,8 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadURL(APP_URL);
+  mainWindow.loadURL(url);
+  appUrl = url;
   mainWindow.once("ready-to-show", () => {
     if (!WATCHDOG) mainWindow.show();
   });
@@ -84,7 +99,7 @@ function createWindow() {
   // If the window dies while the lock is on, bring it back.
   mainWindow.on("closed", () => {
     mainWindow = null;
-    if (locked && !quitting) createWindow();
+    if (locked && !quitting) createWindow(appUrl);
   });
 
   mainWindow.on("blur", () => {
@@ -213,6 +228,20 @@ ipcMain.on("lock:session", (_event, active) => {
   applyLock(desiredLock());
 });
 
+// Nobody signed in. An installed PC keeps the lock on the sign-in page - otherwise
+// signing out would be the way to skip study. The parent PIN still works offline.
+// Development runs (no setup) keep failing open.
+ipcMain.on("lock:signed-out", () => {
+  consecutiveUnreachable = 0;
+  if (watchdogPending) {
+    watchdogPending = false;
+    if (!config.setupDone) { quitting = true; app.quit(); return; }
+    mainWindow.show();
+  }
+  remoteShouldLock = Boolean(config.setupDone);
+  applyLock(desiredLock());
+});
+
 ipcMain.on("lock:unreachable", () => {
   consecutiveUnreachable += 1;
   if (watchdogPending && consecutiveUnreachable >= UNREACHABLE_TOLERANCE) {
@@ -244,7 +273,10 @@ ipcMain.handle("lock:verify-override", (_event, code) => {
   if (Date.now() < overrideBlockedUntil) {
     return { ok: false, reason: "Too many attempts. Try again shortly." };
   }
-  if (verifyOverrideCode(code)) {
+  // An installed machine has its own parent PIN from setup; the built-in code is a
+  // development fallback only and is refused once a PIN exists.
+  const accepted = config.pinHash ? machineConfig.verifyPin(code, config.pinHash) : verifyOverrideCode(code);
+  if (accepted) {
     failedOverrides = 0;
     return { ok: true, reason: "Override accepted." };
   }
@@ -283,18 +315,28 @@ if (!isPrimaryInstance) {
 
 app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
-  // Relaunch at every login, and re-arm on a machine that is never rebooted.
-  app.setLoginItemSettings({ openAtLogin: true, openAsHidden: false });
+  // Relaunch at every login, and re-arm on a machine that is never rebooted. Installed
+  // builds only: a development run must not add itself to the developer's login items.
+  // Windows is the target platform; elsewhere the shell is for development.
+  if (app.isPackaged && process.platform === "win32") {
+    app.setLoginItemSettings({ openAtLogin: true, openAsHidden: false });
+  }
 
-  createWindow();
-  startPolling();
+  if (DEV_URL) {
+    createWindow(DEV_URL);
+    startPolling();
+  } else {
+    config = machineConfig.load();
+    if (config.setupDone) boot();
+    else openSetup();
+  }
 
   // A machine left on across days must still re-check at the new local day.
   powerMonitor.on("resume", startPolling);
   powerMonitor.on("unlock-screen", startPolling);
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0 && appUrl) createWindow(appUrl);
   });
 });
 
@@ -317,4 +359,88 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopRefocus();
+  stopServer();
+});
+
+
+// ---------------------------------------------------------------- local server + setup
+
+/** Start the local server and open the app. If the server cannot start, say so and do
+ *  not lock - a machine must never be held by an app that is not working. */
+async function boot() {
+  try {
+    const url = await startServer(config, (line) => process.stdout.write(line));
+    createWindow(url);
+    startPolling();
+  } catch (error) {
+    quitting = true;
+    await dialog.showMessageBox({
+      type: "error",
+      title: "StudySync could not start",
+      message: "The StudySync server did not start, so the study lock is off for now.",
+      detail: String(error && error.message ? error.message : error),
+    });
+    app.quit();
+  }
+}
+
+function openSetup() {
+  setupWindow = new BrowserWindow({
+    width: 760,
+    height: 860,
+    title: "Set up StudySync",
+    webPreferences: {
+      preload: path.join(__dirname, "setup", "setup-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  setupWindow.setMenuBarVisibility(false);
+  setupWindow.loadFile(path.join(__dirname, "setup", "setup.html"));
+  setupWindow.on("closed", () => { setupWindow = null; });
+}
+
+ipcMain.handle("setup:system-info", () => {
+  const ramGb = Math.round(os.totalmem() / 1024 ** 3);
+  // Nemotron needs room for the model next to everything else; 16 GB is the floor.
+  return { ramGb, gpu: "", recommended: ramGb >= 16 ? "nemotron" : "lite" };
+});
+
+/** Ask the provider whether a key works. The key goes only to that provider. */
+ipcMain.handle("setup:check-key", async (_event, provider, key) => {
+  try {
+    const response = provider === "gemini"
+      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`)
+      : await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` } });
+    if (response.ok) return { ok: true, message: "Key works." };
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      return { ok: false, message: "That key was rejected. Check it was copied in full." };
+    }
+    return { ok: false, message: `The provider answered ${response.status}. Try again shortly.` };
+  } catch {
+    return { ok: false, message: "Could not reach the provider. Check the internet connection." };
+  }
+});
+
+ipcMain.handle("setup:finish", async (_event, payload) => {
+  const next = {
+    setupDone: true,
+    build: payload.build === "nemotron" ? "nemotron" : "lite",
+    geminiKey: payload.geminiKey || "",
+    groqKey: payload.groqKey || "",
+    minutes: Math.min(720, Math.max(5, Number(payload.minutes) || 60)),
+    pinHash: machineConfig.hashPin(payload.pin),
+    jwtSecret: crypto.randomBytes(32).toString("hex"),
+  };
+  machineConfig.save(next);
+  config = next;
+  try {
+    const url = await startServer(config, (line) => process.stdout.write(line));
+    createWindow(url);
+    startPolling();
+    if (setupWindow) setupWindow.close();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: `StudySync could not start: ${error.message}` };
+  }
 });

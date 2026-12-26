@@ -88,4 +88,14 @@ describe("OnboardingTourOverlay", () => {
 
     expect(screen.queryByText("Create your account")).not.toBeInTheDocument();
   });
+
+  it("the Skip button next to Next also ends the tour", async () => {
+    renderApp();
+    fireEvent.click(screen.getByText("start tour"));
+    await screen.findByText("Create your account");
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+
+    expect(screen.queryByText("Create your account")).not.toBeInTheDocument();
+  });
 });

@@ -1,0 +1,54 @@
+# Builds the StudySync Windows installer. PyInstaller cannot cross-compile, so the
+# server has to be frozen on Windows itself. Run it from the Actions tab
+# (workflow_dispatch) or by pushing a tag like desktop-v0.2.0.
+name: Desktop (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Freeze the local server
+        working-directory: backend
+        run: |
+          pip install -r requirements-desktop.txt
+          pyinstaller --noconfirm studysync-server.spec
+
+      - name: Backend tests
+        working-directory: backend
+        run: pytest -q
+
+      - name: Build the web app
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: /api
+        run: |
+          npm ci
+          npx vite build
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm ci
+          npm test
+          npx electron-builder --win --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudySync-Windows
+          path: desktop/release/*.exe
+          if-no-files-found: error

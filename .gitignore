@@ -23,3 +23,5 @@ backend/data/
 
 # Build outputs of the research paper (rebuilt from paper/ sources)
 paper/*.zip
+desktop/release/
+backend/build/

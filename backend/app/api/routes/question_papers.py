@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import data_dir
 from app.api.deps import get_current_student
 from app.core.database import get_db
 from app.models.paper_submission import PaperSubmission, PaperSubmissionImage
@@ -47,7 +48,7 @@ ALLOWED_MIME_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/webp"
 # Answer sheets are photographed, so images only - a PDF here is almost always a
 # mis-click, and accepting it would silently store something unviewable.
 SUBMISSION_MIME_TYPES = {"image/png", "image/jpeg", "image/webp", "image/heic"}
-SUBMISSION_STORAGE_DIR = Path(__file__).resolve().parents[3] / "data" / "submissions"
+SUBMISSION_STORAGE_DIR = data_dir() / "submissions"
 MAX_SUBMISSION_PAGES = 20
 
 

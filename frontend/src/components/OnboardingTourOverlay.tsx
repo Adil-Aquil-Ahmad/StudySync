@@ -113,7 +113,16 @@ export default function OnboardingTourOverlay() {
           <span className="text-xs text-slate-400">
             Step {TOUR_STEPS.findIndex((s) => s.id === currentStep.id) + 1} of {TOUR_STEPS.length}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            {!isLastStep && (
+              <button
+                type="button"
+                onClick={skip}
+                className="text-xs font-medium text-slate-500 hover:text-slate-700"
+              >
+                Skip
+              </button>
+            )}
             {!isFirstStep && (
               <button
                 type="button"

@@ -7,6 +7,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg2://mentor:mentor@localhost:5432/mentor"
+    # Where uploaded books and answer photos are kept. Empty means backend/data (dev);
+    # the desktop app points it at the user's app-data folder.
+    studysync_data_dir: str = ""
+    # Desktop builds only, set by the shell from its setup wizard: every account created
+    # on the machine starts with the study lock on, protected by the parent's PIN.
+    studysync_desktop_pin_hash: str = ""
+    studysync_default_minutes: int = 60
+    studysync_timezone: str = "UTC"
 
     jwt_secret_key: str = "change-me-in-.env"
     jwt_algorithm: str = "HS256"
@@ -54,3 +62,11 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def data_dir() -> "Path":
+    """Root folder for uploaded files."""
+    from pathlib import Path
+
+    configured = get_settings().studysync_data_dir
+    return Path(configured) if configured else Path(__file__).resolve().parents[2] / "data"

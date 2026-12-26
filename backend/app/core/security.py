@@ -14,7 +14,27 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
+def _verify_scrypt(password: str, stored: str) -> bool:
+    """The desktop shell's parent-PIN format, "scrypt:<salt hex>:<hash hex>", made with
+    Node's crypto.scryptSync defaults (N=16384, r=8, p=1). Sharing it lets one PIN work
+    both offline in the shell and through the server."""
+    import hashlib
+    import hmac
+
+    try:
+        _prefix, salt_hex, hash_hex = stored.split(":")
+        expected = bytes.fromhex(hash_hex)
+        actual = hashlib.scrypt(
+            password.encode(), salt=bytes.fromhex(salt_hex), n=16384, r=8, p=1, dklen=len(expected)
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(expected, actual)
+
+
 def verify_password(password: str, password_hash: str) -> bool:
+    if password_hash.startswith("scrypt:"):
+        return _verify_scrypt(password, password_hash)
     try:
         return _hasher.verify(password_hash, password)
     except VerifyMismatchError:

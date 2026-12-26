@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld("studyLock", {
   /** Page reports it could not reach the backend, so main can fail open. */
   reportUnreachable: () => ipcRenderer.send("lock:unreachable"),
 
+  /** Page could not ask because nobody is signed in. */
+  reportSignedOut: () => ipcRenderer.send("lock:signed-out"),
+
   /** Seconds since the last keyboard or mouse input, straight from the OS. */
   getIdleSeconds: () => ipcRenderer.invoke("lock:idle-seconds"),
 

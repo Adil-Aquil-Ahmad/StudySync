@@ -13,6 +13,25 @@ from app.models.enrollment import StudentEnrollment
 from app.models.student import Student
 from app.schemas.auth import LoginRequest, RefreshRequest, SignupRequest, TokenResponse
 
+def _apply_desktop_lock(db: Session, student: Student) -> None:
+    """On a desktop install, a new account starts with the parent's study lock on."""
+    from app.core.config import get_settings
+    from app.models.study_lock import DailyStudyGoal
+
+    settings = get_settings()
+    if not settings.studysync_desktop_pin_hash:
+        return
+    db.flush()  # assigns student.id
+    db.add(DailyStudyGoal(
+        student_id=student.id,
+        required_minutes=settings.studysync_default_minutes,
+        timezone=settings.studysync_timezone or "UTC",
+        enforced=1,
+        require_quiz=1,
+        unlock_code_hash=settings.studysync_desktop_pin_hash,
+    ))
+
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -35,6 +54,7 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> TokenRespon
         )
     )
     db.add(student)
+    _apply_desktop_lock(db, student)
     db.commit()
     db.refresh(student)
 

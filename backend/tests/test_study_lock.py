@@ -417,3 +417,40 @@ def test_changing_the_goal_needs_the_parent_code(client, db_session):
                       json={**off, "current_unlock_code": "wrong"}).status_code == 403
     ok = client.put("/study-lock/goal", headers=headers, json={**off, "current_unlock_code": "parent99"})
     assert ok.status_code == 200 and ok.json()["enforced"] is False
+
+
+# ---------------- desktop installs ----------------
+
+def _node_style_scrypt(pin: str) -> str:
+    import hashlib
+    import os
+
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(pin.encode(), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt:{salt.hex()}:{digest.hex()}"
+
+
+def test_desktop_signup_starts_with_the_parents_lock(client, db_session, monkeypatch):
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "studysync_desktop_pin_hash", _node_style_scrypt("4321"))
+    monkeypatch.setattr(settings, "studysync_default_minutes", 45)
+    monkeypatch.setattr(settings, "studysync_timezone", "Asia/Kolkata")
+
+    token, _student_row = _student(client, db_session, "desktopkid@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    goal = client.get("/study-lock/goal", headers=headers).json()
+    assert goal["enforced"] is True and goal["required_minutes"] == 45 and goal["timezone"] == "Asia/Kolkata"
+    assert goal["require_quiz"] is True
+    assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is True
+
+    # The wizard's PIN unlocks through the server too.
+    assert client.post("/study-lock/unlock", headers=headers, json={"unlock_code": "0000"}).status_code == 401
+    assert client.post("/study-lock/unlock", headers=headers, json={"unlock_code": "4321"}).json()["unlocked"] is True
+
+
+def test_web_signup_has_no_lock(client, db_session):
+    token, _student_row = _student(client, db_session, "webkid@example.com")
+    goal = client.get("/study-lock/goal", headers={"Authorization": f"Bearer {token}"}).json()
+    assert goal["enforced"] is False

@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import data_dir
 from app.api.deps import get_current_student
 from app.core.database import get_db
 from app.models.student import Student
@@ -40,7 +41,7 @@ MAX_CHAPTERS_PER_REQUEST = 3
 
 # The source PDF is kept so chapters can be shown as real pages. Text extraction is
 # still stored, but it feeds the AI mentor rather than the reader.
-BOOK_STORAGE_DIR = Path(__file__).resolve().parents[3] / "data" / "books"
+BOOK_STORAGE_DIR = data_dir() / "books"
 
 
 def _require_supported_file(file: UploadFile) -> None:

@@ -7,6 +7,8 @@ interface StudyLockBridge {
   onPollRequest: (handler: () => void) => void;
   reportState: (state: StudyLockState) => void;
   reportUnreachable: () => void;
+  /** Older shells lack this; the hook then falls back to reportUnreachable. */
+  reportSignedOut?: () => void;
   getIdleSeconds: () => Promise<number>;
   onOverrideRequested?: (handler: () => void) => void;
   onOverrideBlocked?: (handler: (msRemaining: number) => void) => void;
@@ -47,8 +49,12 @@ export function useStudyLock() {
         const next = await getLockState();
         setState(next);
         bridge.reportState(next);
-      } catch {
-        bridge.reportUnreachable();
+      } catch (error) {
+        // Signed out is not the same as the server being down: on an installed PC the
+        // lock holds on the sign-in page instead of opening.
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 401 && bridge.reportSignedOut) bridge.reportSignedOut();
+        else bridge.reportUnreachable();
       }
     });
   }, []);

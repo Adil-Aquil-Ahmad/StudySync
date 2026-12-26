@@ -7,9 +7,11 @@
   "scripts": {
     "start": "electron .",
     "dev": "STUDYSYNC_URL=http://localhost:5173 electron .",
-    "build:win": "electron-builder --win",
+    "build:win": "electron-builder --win --publish never",
     "build:mac": "electron-builder --mac",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:server": "cd ../backend && pyinstaller --noconfirm studysync-server.spec",
+    "build:web": "cd ../frontend && VITE_API_BASE_URL=/api npx vite build"
   },
   "devDependencies": {
     "electron": "^33.4.11",
@@ -22,7 +24,8 @@
       "src/**/*"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "artifactName": "StudySync-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -38,8 +41,19 @@
       {
         "from": "scripts/strict-mode.ps1",
         "to": "strict-mode.ps1"
+      },
+      {
+        "from": "../backend/dist/studysync-server",
+        "to": "server"
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "web"
       }
-    ]
+    ],
+    "directories": {
+      "output": "release"
+    }
   },
   "allowScripts": {
     "electron@33.4.11": true
