@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import "../pdfSetup";
+import { PDF_ASSET_OPTIONS } from "../pdfSetup";
 import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { fetchBookFile, type ChapterPublic } from "../api/books";
@@ -38,7 +38,7 @@ export default function ChapterReader({ bookId, chapter, onClose }: Props) {
       try {
         const bytes = await fetchBookFile(bookId);
         if (cancelled) return;
-        const loaded = await getDocument({ data: new Uint8Array(bytes) }).promise;
+        const loaded = await getDocument({ data: new Uint8Array(bytes), ...PDF_ASSET_OPTIONS }).promise;
         if (cancelled) return;
         setDoc(loaded);
       } catch (err) {

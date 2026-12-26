@@ -25,6 +25,30 @@ def engine():
     Base.metadata.drop_all(test_engine)
 
 
+@pytest.fixture(autouse=True)
+def _background_jobs_use_the_test_database(engine, monkeypatch):
+    """Background jobs (grading, indexing, embeddings) open their own session through
+    SessionLocal instead of the request's. Left alone they reach the real Postgres
+    database: on a machine without it the tests fail, and on one with it they write
+    to the developer's data."""
+    import app.core.database as database
+    import app.services.answer_grading_service as grading
+
+    test_sessions = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    monkeypatch.setattr(database, "SessionLocal", test_sessions)
+    monkeypatch.setattr(grading, "SessionLocal", test_sessions)
+
+    # No test may reach a real AI service. Background grading gets a model that refuses
+    # every call, so short answers stay pending; tests about grading install their own.
+    class _OfflineModel:
+        def __getattr__(self, name):
+            def refuse(*_args, **_kwargs):
+                raise RuntimeError("tests run offline")
+            return refuse
+
+    monkeypatch.setattr(grading, "get_llm_service", lambda: _OfflineModel())
+
+
 @pytest.fixture()
 def db_session(engine):
     testing_session_local = sessionmaker(autocommit=False, autoflush=False, bind=engine)

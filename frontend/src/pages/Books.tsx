@@ -29,6 +29,9 @@ export default function Books() {
   const contentInputRef = useRef<HTMLInputElement>(null);
 
   const [draft, setDraft] = useState<ExtractedBook | null>(null);
+  // The file behind the draft. Saving attaches it straight away, so the book is not
+  // left with chapter titles but "no text yet" until the same PDF is chosen again.
+  const [draftFile, setDraftFile] = useState<File | null>(null);
   const [grade, setGrade] = useState<number>(8);
   const [selectedBookId, setSelectedBookId] = useState<number | null>(null);
   const [openChapter, setOpenChapter] = useState<ChapterPublic | null>(null);
@@ -68,6 +71,8 @@ export default function Books() {
       setDraft(null);
       setSelectedBookId(result.book_id);
       setNotice(`Saved ${result.chapters_created} chapters.`);
+      if (draftFile) contentMutation.mutate({ bookId: result.book_id, file: draftFile });
+      setDraftFile(null);
       queryClient.invalidateQueries({ queryKey: ["books"] });
       queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
       queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
@@ -79,12 +84,15 @@ export default function Books() {
   // chapter has text. Each round-trip is short, and whatever has been extracted is
   // already saved - closing the tab half way just means resuming later.
   const contentMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const bookId = selectedBookId as number;
-      const total = (book?.chapters ?? []).filter((c) => !c.has_content).length;
+    mutationFn: async ({ bookId, file }: { bookId: number; file: File }) => {
+      // Right after saving, the book's details have not loaded yet; the first response
+      // carries them, so the total is taken from it when needed.
+      const known = bookId === selectedBookId ? book?.chapters : undefined;
+      let total = (known ?? []).filter((c) => !c.has_content).length;
       setProgress({ done: 0, total });
 
       let latest = await extractChapterContent(bookId, file);
+      if (!known) total = latest.chapters.length;
       let remaining = latest.chapters.filter((c) => !c.has_content).length;
       setProgress({ done: total - remaining, total });
 
@@ -98,7 +106,7 @@ export default function Books() {
       }
       return latest;
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { bookId }) => {
       const withText = updated.chapters.filter((c) => c.has_content).length;
       const stalled = updated.chapters.length - withText;
       setNotice(
@@ -107,7 +115,8 @@ export default function Books() {
           : `Extracted ${withText} of ${updated.chapters.length} chapters. ${stalled} could not be read - try those again.`,
       );
       setProgress(null);
-      queryClient.invalidateQueries({ queryKey: ["books", selectedBookId] });
+      queryClient.invalidateQueries({ queryKey: ["books", bookId] });
+      queryClient.invalidateQueries({ queryKey: ["books"] });
       // New chapter text changes what the concept map can analyse.
       queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
       setErrorMessage(null);
@@ -168,7 +177,10 @@ export default function Books() {
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) previewMutation.mutate(file);
+              if (file) {
+                setDraftFile(file);
+                previewMutation.mutate(file);
+              }
               e.target.value = "";
             }}
           />
@@ -347,7 +359,7 @@ export default function Books() {
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) contentMutation.mutate(file);
+                    if (file && selectedBookId !== null) contentMutation.mutate({ bookId: selectedBookId, file });
                     e.target.value = "";
                   }}
                 />

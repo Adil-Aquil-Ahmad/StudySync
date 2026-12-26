@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import axios from "axios";
 import { GraduationCap, Loader2, Send, Upload } from "lucide-react";
 import Markdown from "../components/Markdown";
-import "../pdfSetup";
+import { PDF_ASSET_OPTIONS } from "../pdfSetup";
 import { useActivityCredit } from "../hooks/useActivityCredit";
 import { getDocument, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -52,7 +52,7 @@ export default function StudyMode() {
     },
     onSuccess: async ({ doc, arrayBuffer }) => {
       setUploadError(null);
-      const loaded = await getDocument({ data: arrayBuffer }).promise;
+      const loaded = await getDocument({ data: arrayBuffer, ...PDF_ASSET_OPTIONS }).promise;
       setPdfDoc(loaded);
       setDocument(doc);
       setPageNumber(1);

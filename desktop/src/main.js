@@ -193,8 +193,25 @@ function startPolling() {
   pollTimer = setInterval(poll, POLL_INTERVAL_MS);
 }
 
+/** Local calendar day, e.g. "2026-12-26". */
+function today() {
+  return new Date().toLocaleDateString("en-CA");
+}
+
+/** A parent PIN ends the lock for the rest of the day: across polls, relaunches and
+ *  watchdog restarts. Saved with the machine config so a restart does not undo it. */
+function overriddenToday() {
+  return config.overrideDay === today();
+}
+
+function rememberOverride() {
+  config = { ...config, overrideDay: today() };
+  if (config.setupDone) machineConfig.save(config);
+}
+
 function desiredLock() {
-  return remoteShouldLock || sessionActive;
+  // A session the student starts by hand still locks; only the enforced lock ends.
+  return (remoteShouldLock && !overriddenToday()) || sessionActive;
 }
 
 ipcMain.on("lock:state", (_event, state) => {
@@ -202,7 +219,7 @@ ipcMain.on("lock:state", (_event, state) => {
   remoteShouldLock = Boolean(state && state.should_lock);
   if (watchdogPending) {
     watchdogPending = false;
-    if (!remoteShouldLock) {
+    if (!remoteShouldLock || overriddenToday()) {
       // Today is done or the lock is off: the student closed StudySync legitimately.
       quitting = true;
       app.quit();
@@ -235,7 +252,7 @@ ipcMain.on("lock:signed-out", () => {
   consecutiveUnreachable = 0;
   if (watchdogPending) {
     watchdogPending = false;
-    if (!config.setupDone) { quitting = true; app.quit(); return; }
+    if (!config.setupDone || overriddenToday()) { quitting = true; app.quit(); return; }
     mainWindow.show();
   }
   remoteShouldLock = Boolean(config.setupDone);
@@ -290,6 +307,8 @@ ipcMain.handle("lock:verify-override", (_event, code) => {
 });
 
 ipcMain.on("lock:release", (_event, _reason) => {
+  // The page sends this only after a verified parent PIN (server or offline).
+  rememberOverride();
   // Clear both reasons: releasing only one would let the next poll re-lock instantly.
   remoteShouldLock = false;
   sessionActive = false;

@@ -20,6 +20,13 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
+
+import mimetypes
+
+# Windows reads file types from the registry, which often has no entry for .wasm; the
+# browser then refuses pdf.js's image decoders and textbook photos do not render.
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("text/javascript", ".mjs")
 from fastapi.staticfiles import StaticFiles
 
 BACKEND_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
