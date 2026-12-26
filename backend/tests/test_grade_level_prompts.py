@@ -58,3 +58,52 @@ def test_short_chapter_is_kept_whole():
 def test_school_and_university_rules_differ():
     assert "NCERT" in level_rules("a Class 6 school student")
     assert "NCERT" not in level_rules("a university student taking B.Tech CSE")
+
+
+# ---------------------------------------------------------------- material for a topic
+
+from types import SimpleNamespace
+
+from app.services import rag_service
+
+
+def test_topic_with_its_own_text_uses_it(monkeypatch):
+    monkeypatch.setattr(rag_service, "retrieve", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no retrieval")))
+    topic = SimpleNamespace(id=1, title="Magnets", description=None, content="Chapter text here.")
+    assert rag_service.material_for_topic(None, 1, topic) == "Chapter text here."
+
+
+def test_syllabus_topic_without_text_pulls_uploaded_material(monkeypatch):
+    calls = {}
+
+    def fake_retrieve(db, student_id, query, k=None, **kw):
+        calls["query"] = query
+        return [
+            SimpleNamespace(title="OS notes.pdf", text="A deadlock needs  mutual exclusion."),
+            SimpleNamespace(title="Midterm 2025", text="Q3: Explain the four Coffman conditions."),
+        ]
+
+    monkeypatch.setattr(rag_service, "retrieve", fake_retrieve)
+    topic = SimpleNamespace(id=2, title="Deadlocks", description="Unit 3", content=None)
+    material = rag_service.material_for_topic(None, 7, topic)
+    assert calls["query"] == "Deadlocks Unit 3"
+    assert "[From OS notes.pdf] A deadlock needs mutual exclusion." in material
+    assert "Coffman" in material
+
+
+def test_material_respects_budget(monkeypatch):
+    monkeypatch.setattr(
+        rag_service, "retrieve",
+        lambda *a, **k: [SimpleNamespace(title="Book", text="x" * 3000) for _ in range(5)],
+    )
+    topic = SimpleNamespace(id=3, title="T", description=None, content="")
+    assert len(rag_service.material_for_topic(None, 1, topic, budget=7000)) <= 7000
+
+
+def test_retrieval_failure_falls_back_to_empty(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("index down")
+
+    monkeypatch.setattr(rag_service, "retrieve", boom)
+    topic = SimpleNamespace(id=4, title="T", description=None, content=None)
+    assert rag_service.material_for_topic(None, 1, topic) == ""

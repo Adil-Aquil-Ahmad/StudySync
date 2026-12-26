@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from app.models.question_paper import QuestionPaper
 from app.models.study_document import StudyDocument
 from app.models.subject import Subject
 from app.models.syllabus_topic import SyllabusTopic
+
+logger = logging.getLogger(__name__)
 
 SOURCE_CHAPTER = "chapter"
 SOURCE_STUDY_DOCUMENT = "study_document"
@@ -560,3 +563,37 @@ def build_rag_context(passages: list[RetrievedPassage], budget: int | None = Non
         sources.append(passage.as_source(label))
         used += len(text)
     return "\n".join(blocks), sources
+
+
+# --------------------------------------------------------------------------- topic material
+
+def material_for_topic(db: Session, student_id: int, topic, budget: int = 8000) -> str:
+    """The student's own text for a topic, for writing quiz and paper questions.
+
+    A book chapter carries its text, so that is used directly. A topic imported from a
+    syllabus has only a title, so the best-matching passages from everything the student
+    has uploaded (books, notes, past papers) stand in. Empty only when the student has no
+    material on it at all.
+    """
+    own = (getattr(topic, "content", None) or "").strip()
+    if own:
+        return own
+
+    query = " ".join(part for part in (topic.title, getattr(topic, "description", None) or "") if part)
+    try:
+        passages = retrieve(db, student_id, query, k=8)
+    except Exception:  # retrieval is an enrichment; generation still works without it
+        logger.warning("Could not retrieve material for topic %s", getattr(topic, "id", "?"), exc_info=True)
+        return ""
+
+    parts, used = [], 0
+    for passage in passages:
+        text = re.sub(r"\s+", " ", passage.text).strip()
+        if not text:
+            continue
+        block = f"[From {passage.title}] {text}"
+        if used + len(block) > budget:
+            break
+        parts.append(block)
+        used += len(block)
+    return "\n\n".join(parts)

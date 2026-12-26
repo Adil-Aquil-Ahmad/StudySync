@@ -32,6 +32,7 @@ from app.services.paper_marking_service import (
     transcribe_pages,
 )
 from app.services.paper_pdf_service import build_paper_pdf
+from app.services import rag_service
 from app.services.audience import describe_audience
 from app.services.question_paper_service import (
     extract_question_paper_from_file,
@@ -196,13 +197,16 @@ def generate_paper(
         )
 
     audience = describe_audience(db, current.id, subject)
+    # Each chapter's own text, or the student's uploaded material on it, so the paper is
+    # written from what they actually study rather than from the chapter title alone.
+    materials = {t.id: rag_service.material_for_topic(db, current.id, t, budget=4000) for t in selected_topics}
 
     if payload.blueprint is not None:
         # Build to the given marking scheme - no past papers required.
         blueprint = payload.blueprint
         try:
             parsed = generate_paper_from_blueprint(
-                llm, subject, payload.paper_type, blueprint, selected_topics, audience=audience
+                llm, subject, payload.paper_type, blueprint, selected_topics, audience=audience, materials=materials
             )
         except Exception as exc:
             raise HTTPException(
@@ -238,7 +242,7 @@ def generate_paper(
 
     try:
         parsed = generate_paper_from_pattern(
-            llm, subject, payload.paper_type, past_papers, selected_topics, audience=audience
+            llm, subject, payload.paper_type, past_papers, selected_topics, audience=audience, materials=materials
         )
     except Exception as exc:
         raise HTTPException(

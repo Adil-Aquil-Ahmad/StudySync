@@ -131,11 +131,14 @@ def generate_paper_from_pattern(
     topics=None,
     *,
     audience: str = "a student",
+    materials: dict[int, str] | None = None,
 ) -> ParsedQuestionPaper:
     # `topics` is the set of chapters actually in this exam; falling back to the whole
     # subject would put dropped chapters back into the paper.
     selected = subject.topics if topics is None else topics
-    topics_block = "\n".join(f"- {t.title}" for t in selected) or "No topics added yet."
+    # Chapter text (or the student's uploaded material on each chapter) keeps the new paper
+    # on what they actually studied; the past papers set only its pattern.
+    topics_block = _topics_block_with_content(selected, materials) if selected else "No topics added yet."
 
     past_papers_blocks = []
     for paper in past_papers:
@@ -213,7 +216,7 @@ Return STRICT JSON only - no markdown code fences, no commentary - matching exac
 CONTENT_EXCERPT_CHARS = 2000
 
 
-def _topics_block_with_content(topics) -> str:
+def _topics_block_with_content(topics, materials: dict[int, str] | None = None) -> str:
     """Topic titles plus any stored chapter content, which is what makes generated
     questions specific to the book rather than generic to the topic name."""
     if not topics:
@@ -224,12 +227,13 @@ def _topics_block_with_content(topics) -> str:
         if topic.description:
             label += f" - {topic.description}"
         lines.append(label)
-        if topic.content:
+        text = (materials or {}).get(topic.id) or topic.content
+        if text:
             from app.services.quiz_generation_service import sample_chapter_text
 
             # Sampled from across the chapter: the first 2000 characters of a school
             # textbook chapter are usually its opening story, not the concepts.
-            lines.append(f"  Content: {sample_chapter_text(topic.content, CONTENT_EXCERPT_CHARS)}")
+            lines.append(f"  Content: {sample_chapter_text(text, CONTENT_EXCERPT_CHARS)}")
     return "\n".join(lines)
 
 
@@ -247,6 +251,7 @@ def generate_paper_from_blueprint(
     topics,
     *,
     audience: str = "a student",
+    materials: dict[int, str] | None = None,
 ) -> ParsedQuestionPaper:
     scheme_block = "\n".join(
         f"- {entry.count} question(s) worth {entry.marks:g} mark(s) each = {entry.subtotal:g} marks"
@@ -265,7 +270,7 @@ def generate_paper_from_blueprint(
         scheme_block=scheme_block,
         total_marks=blueprint.total_marks,
         duration_line=duration_line,
-        topics_block=_topics_block_with_content(topics),
+        topics_block=_topics_block_with_content(topics, materials),
         instructions_block=instructions_block,
     )
     prompt = _with_level(prompt, audience)
