@@ -26,12 +26,20 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "perMachine": false
     },
     "mac": {
       "target": "dmg",
       "category": "public.app-category.education"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "scripts/strict-mode.ps1",
+        "to": "strict-mode.ps1"
+      }
+    ]
   },
   "allowScripts": {
     "electron@33.4.11": true

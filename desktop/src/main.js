@@ -33,6 +33,14 @@ const BLOCKED_SHORTCUTS = [
   "CommandOrControl+Shift+W", "CommandOrControl+M", "F11",
 ];
 
+/**
+ * Started by the Windows scheduled task every minute (see build/installer.nsh). If
+ * StudySync is already running, the single-instance lock below ends this copy at once.
+ * Otherwise it opens hidden, asks the backend whether today is done, and either takes
+ * the screen or quits without the student ever seeing it.
+ */
+const WATCHDOG = process.argv.includes("--watchdog");
+
 let mainWindow = null;
 let pollTimer = null;
 let locked = false;
@@ -45,6 +53,8 @@ let sessionActive = false;
 let failedOverrides = 0;
 let overrideBlockedUntil = 0;
 let refocusTimer = null;
+// A watchdog launch waits for its first lock answer before showing anything.
+let watchdogPending = WATCHDOG;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -59,7 +69,9 @@ function createWindow() {
   });
 
   mainWindow.loadURL(APP_URL);
-  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.once("ready-to-show", () => {
+    if (!WATCHDOG) mainWindow.show();
+  });
 
   // While locked, a close request is refused rather than honoured.
   mainWindow.on("close", (event) => {
@@ -173,6 +185,17 @@ function desiredLock() {
 ipcMain.on("lock:state", (_event, state) => {
   consecutiveUnreachable = 0;
   remoteShouldLock = Boolean(state && state.should_lock);
+  if (watchdogPending) {
+    watchdogPending = false;
+    if (!remoteShouldLock) {
+      // Today is done or the lock is off: the student closed StudySync legitimately.
+      quitting = true;
+      app.quit();
+      return;
+    }
+    // StudySync was closed (or killed) while today is not done: take the screen back.
+    mainWindow.show();
+  }
   applyLock(desiredLock());
 
   // Re-assert the current state on every poll, not only when it changes. IPC events
@@ -192,6 +215,12 @@ ipcMain.on("lock:session", (_event, active) => {
 
 ipcMain.on("lock:unreachable", () => {
   consecutiveUnreachable += 1;
+  if (watchdogPending && consecutiveUnreachable >= UNREACHABLE_TOLERANCE) {
+    // No backend, no lock: a watchdog must never hold a machine it cannot check.
+    quitting = true;
+    app.quit();
+    return;
+  }
   if (consecutiveUnreachable >= UNREACHABLE_TOLERANCE && locked) {
     // Only the backend-driven lock fails open; a session the student started is
     // still theirs to end, so it is left alone.
@@ -237,7 +266,23 @@ ipcMain.on("lock:release", (_event, _reason) => {
 
 ipcMain.handle("lock:idle-seconds", () => powerMonitor.getSystemIdleTime());
 
+// One StudySync at a time. A second launch (the watchdog, or a double-click) just
+// brings the running one forward.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (watchdogPending) return; // still deciding whether to show at all
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 app.whenReady().then(() => {
+  if (!isPrimaryInstance) return;
   // Relaunch at every login, and re-arm on a machine that is never rebooted.
   app.setLoginItemSettings({ openAtLogin: true, openAsHidden: false });
 

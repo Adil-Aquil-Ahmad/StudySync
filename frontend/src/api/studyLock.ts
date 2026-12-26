@@ -9,6 +9,11 @@ export interface StudyLockState {
   completed: boolean;
   completed_at: string | null;
   override_count: number;
+  /** "study" until the minutes are earned, then "quiz" until today's check is passed. */
+  phase: "study" | "quiz" | "done";
+  quiz_required: boolean;
+  quiz_passed: boolean;
+  quiz_pass_percent: number;
   should_lock: boolean;
 }
 
@@ -17,6 +22,8 @@ export interface StudyGoal {
   timezone: string;
   enforced: boolean;
   has_unlock_code: boolean;
+  require_quiz: boolean;
+  quiz_pass_percent: number;
 }
 
 export async function getLockState(): Promise<StudyLockState> {
@@ -34,6 +41,9 @@ export async function setStudyGoal(payload: {
   timezone: string;
   enforced: boolean;
   unlock_code?: string;
+  require_quiz?: boolean;
+  quiz_pass_percent?: number;
+  current_unlock_code?: string;
 }): Promise<StudyGoal> {
   const { data } = await client.put<StudyGoal>("/study-lock/goal", payload);
   return data;
@@ -56,4 +66,10 @@ export async function creditStudyTime(
     title,
     duration_seconds: durationSeconds,
   });
+}
+
+/** Generate today's check quiz. Passing it releases the lock. */
+export async function createDailyQuiz(): Promise<{ quiz_id: number; topics: string[] }> {
+  const { data } = await client.post<{ quiz_id: number; topics: string[] }>("/study-lock/quiz");
+  return data;
 }

@@ -7,6 +7,7 @@ from app.core.security import hash_password, verify_password
 from app.models.student import Student
 from app.models.study_lock import DailyStudyGoal
 from app.schemas.study_lock import (
+    DailyQuizCreated,
     StudyGoalPublic,
     StudyGoalUpdate,
     StudyLockState,
@@ -14,13 +15,29 @@ from app.schemas.study_lock import (
     UnlockResult,
 )
 from app.services.study_credit_service import (
+    DAILY_QUIZ_TYPE,
     DEFAULT_REQUIRED_MINUTES,
+    topics_studied_today,
     get_goal,
     record_override,
     refresh_today,
 )
 
 router = APIRouter(prefix="/study-lock", tags=["study-lock"])
+
+# The daily check is short: it confirms the time was study, it is not an exam.
+DAILY_QUIZ_SLOTS = ["easy", "easy", "medium", "medium", "hard"]
+
+
+def _goal_public(goal: DailyStudyGoal) -> StudyGoalPublic:
+    return StudyGoalPublic(
+        required_minutes=goal.required_minutes,
+        timezone=goal.timezone,
+        enforced=bool(goal.enforced),
+        has_unlock_code=bool(goal.unlock_code_hash),
+        require_quiz=bool(goal.require_quiz),
+        quiz_pass_percent=goal.quiz_pass_percent or 60,
+    )
 
 
 @router.get("/today", response_model=StudyLockState)
@@ -43,12 +60,7 @@ def get_my_goal(
         return StudyGoalPublic(
             required_minutes=DEFAULT_REQUIRED_MINUTES, timezone="UTC", enforced=False, has_unlock_code=False
         )
-    return StudyGoalPublic(
-        required_minutes=goal.required_minutes,
-        timezone=goal.timezone,
-        enforced=bool(goal.enforced),
-        has_unlock_code=bool(goal.unlock_code_hash),
-    )
+    return _goal_public(goal)
 
 
 @router.put("/goal", response_model=StudyGoalPublic)
@@ -64,6 +76,14 @@ def set_my_goal(
         goal = DailyStudyGoal(student_id=current.id)
         db.add(goal)
 
+    if goal.unlock_code_hash and not (
+        payload.current_unlock_code and verify_password(payload.current_unlock_code, goal.unlock_code_hash)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enter the parent unlock code to change the study lock.",
+        )
+
     if payload.unlock_code:
         goal.unlock_code_hash = hash_password(payload.unlock_code)
 
@@ -76,15 +96,11 @@ def set_my_goal(
     goal.required_minutes = payload.required_minutes
     goal.timezone = payload.timezone
     goal.enforced = 1 if payload.enforced else 0
+    goal.require_quiz = 1 if payload.require_quiz else 0
+    goal.quiz_pass_percent = payload.quiz_pass_percent
     db.commit()
     db.refresh(goal)
-
-    return StudyGoalPublic(
-        required_minutes=goal.required_minutes,
-        timezone=goal.timezone,
-        enforced=bool(goal.enforced),
-        has_unlock_code=bool(goal.unlock_code_hash),
-    )
+    return _goal_public(goal)
 
 
 @router.post("/unlock", response_model=UnlockResult)
@@ -103,3 +119,83 @@ def unlock(
 
     count = record_override(db, current.id)
     return UnlockResult(unlocked=True, reason=f"Unlocked by parent code (override #{count} today).")
+
+
+@router.post("/quiz", response_model=DailyQuizCreated, status_code=status.HTTP_201_CREATED)
+def create_daily_quiz(
+    current: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+) -> DailyQuizCreated:
+    """The end-of-day check on what was studied today. Passing it releases the lock.
+
+    Built from the topics the student actually spent today's time on, and from their own
+    material on those topics, like every other quiz. A failed check can be retaken with
+    a fresh quiz.
+    """
+    from app.models.question import Question
+    from app.models.quiz import Quiz
+    from app.models.subject import Subject
+    from app.models.syllabus_topic import SyllabusTopic
+    from app.services import rag_service
+    from app.services.audience import describe_audience
+    from app.services.llm_service import get_llm_service
+    from app.services.quiz_generation_service import generate_quiz_questions
+
+    state = refresh_today(db, current.id)
+    if state["phase"] != "quiz":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The daily quiz opens once today's study minutes are done."
+            if state["phase"] == "study"
+            else "Today's study is already complete.",
+        )
+
+    topic_ids = topics_studied_today(db, current.id)
+    topics = [t for t in (db.get(SyllabusTopic, tid) for tid in topic_ids) if t is not None]
+    topics = [t for t in topics if (s := db.get(Subject, t.subject_id)) is not None and s.student_id == current.id]
+    if not topics:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Nothing studied today is linked to a chapter yet - study a chapter, then take the quiz.",
+        )
+
+    budget = 8000 // len(topics)
+    material = "\n\n".join(
+        f"=== {t.title} ===\n{rag_service.material_for_topic(db, current.id, t, budget=budget)[:budget]}"
+        for t in topics
+    )
+    subject = db.get(Subject, topics[0].subject_id)
+    title = "Today's check: " + ", ".join(t.title for t in topics)
+    try:
+        generated = generate_quiz_questions(
+            get_llm_service(),
+            title,
+            "A short check on what the student studied today, covering each listed chapter.",
+            DAILY_QUIZ_SLOTS,
+            content=material,
+            audience=describe_audience(db, current.id, subject),
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"The daily quiz could not be generated right now: {exc}",
+        ) from exc
+
+    quiz = Quiz(subject_id=subject.id, type=DAILY_QUIZ_TYPE, title=title[:255])
+    db.add(quiz)
+    db.flush()
+    for question in generated.questions:
+        db.add(
+            Question(
+                quiz_id=quiz.id,
+                topic_id=topics[0].id,
+                text=question.text,
+                type=question.type,
+                options=question.options,
+                correct_answer=question.correct_answer,
+                tolerance=question.tolerance,
+                difficulty=question.difficulty,
+            )
+        )
+    db.commit()
+    return DailyQuizCreated(quiz_id=quiz.id, topics=[t.title for t in topics])

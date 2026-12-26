@@ -17,6 +17,11 @@ class StudyLockState(BaseModel):
     completed: bool
     completed_at: datetime | None = None
     override_count: int = 0
+    # "study" -> "quiz" -> "done"
+    phase: str = "study"
+    quiz_required: bool = False
+    quiz_passed: bool = False
+    quiz_pass_percent: int = 60
     should_lock: bool
 
 
@@ -24,8 +29,13 @@ class StudyGoalUpdate(BaseModel):
     required_minutes: int = Field(ge=MIN_REQUIRED_MINUTES, le=MAX_REQUIRED_MINUTES)
     timezone: str = Field(default="UTC", max_length=64)
     enforced: bool = True
+    require_quiz: bool = True
+    quiz_pass_percent: int = Field(default=60, ge=10, le=100)
     # Set once by the parent; sent only when changing it.
     unlock_code: str | None = Field(default=None, min_length=4, max_length=64)
+    # Once a code exists, every change must carry it - otherwise the student could
+    # simply switch the lock off.
+    current_unlock_code: str | None = Field(default=None, max_length=64)
 
 
 class StudyGoalPublic(BaseModel):
@@ -33,6 +43,13 @@ class StudyGoalPublic(BaseModel):
     timezone: str
     enforced: bool
     has_unlock_code: bool
+    require_quiz: bool = True
+    quiz_pass_percent: int = 60
+
+
+class DailyQuizCreated(BaseModel):
+    quiz_id: int
+    topics: list[str]
 
 
 class UnlockRequest(BaseModel):

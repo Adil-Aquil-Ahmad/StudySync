@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 QuestionType = Literal["mcq", "numerical", "short_answer"]
-QuizType = Literal["topic_test", "mock", "revision"]
+QuizType = Literal["topic_test", "mock", "revision", "daily_check"]
 
 
 class QuestionPublic(BaseModel):

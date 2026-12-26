@@ -20,6 +20,10 @@ class DailyStudyGoal(Base):
     # IANA zone, e.g. "Asia/Kolkata". The study "day" is local, not UTC.
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
     enforced: Mapped[bool] = mapped_column(Integer, default=1, server_default="1")
+    # After the minutes, a short quiz on what was studied must be passed before the
+    # lock releases, so time alone (a video left running) cannot open the machine.
+    require_quiz: Mapped[bool] = mapped_column(Integer, default=1, server_default="1")
+    quiz_pass_percent: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -42,6 +46,7 @@ class DailyStudyProgress(Base):
     local_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     credited_seconds: Mapped[int] = mapped_column(Integer, default=0)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    quiz_passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Counts force-quits of the desktop lock, so a parent can see tampering.
     override_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(

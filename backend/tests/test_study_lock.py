@@ -100,8 +100,10 @@ def test_credit_accumulates_across_activities(client, db_session):
 def test_lock_releases_once_the_requirement_is_met(client, db_session):
     token, student = _student(client, db_session, "done@example.com")
     headers = {"Authorization": f"Bearer {token}"}
+    # Minutes-only mode: a parent can switch the quiz off.
     client.put("/study-lock/goal", headers=headers,
-               json={"required_minutes": 30, "timezone": "UTC", "enforced": True, "unlock_code": "parent99"})
+               json={"required_minutes": 30, "timezone": "UTC", "enforced": True, "unlock_code": "parent99",
+                     "require_quiz": False})
 
     before = client.get("/study-lock/today", headers=headers).json()
     assert before["should_lock"] is True and before["completed"] is False
@@ -157,7 +159,8 @@ def test_turning_enforcement_off_releases_the_lock(client, db_session):
     assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is True
 
     client.put("/study-lock/goal", headers=headers,
-               json={"required_minutes": 60, "timezone": "UTC", "enforced": False})
+               json={"required_minutes": 60, "timezone": "UTC", "enforced": False,
+                     "current_unlock_code": "parent99"})
     assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is False
 
 
@@ -288,3 +291,129 @@ def test_other_activities_are_unaffected_by_the_answer_copy_rule(client, db_sess
 def test_a_very_long_paper_is_still_capped(client, db_session):
     student, _paper = _paper_with_event(client, db_session, "long@example.com", 10 * 3600, submitted=True)
     assert refresh_today(db_session, student.id)["credited_seconds"] == 180 * 60
+
+
+# ---------------- minutes, then a passed daily quiz ----------------
+
+import json as _json
+
+from app.models.attempt import QuizAttempt
+from app.models.quiz import Quiz
+from app.models.subject import Subject
+from app.models.syllabus_topic import SyllabusTopic
+
+
+def _quiz_goal(client, token):
+    headers = {"Authorization": f"Bearer {token}"}
+    client.put("/study-lock/goal", headers=headers,
+               json={"required_minutes": 10, "timezone": "UTC", "enforced": True, "unlock_code": "parent99"})
+    return headers
+
+
+def _topic(db_session, student_id):
+    subject = Subject(student_id=student_id, name="Science", code="SCI", kind="book", grade=6)
+    db_session.add(subject)
+    db_session.flush()
+    topic = SyllabusTopic(subject_id=subject.id, title="Exploring Magnets", order=1,
+                          content="A magnet has a north pole and a south pole.")
+    db_session.add(topic)
+    db_session.commit()
+    return subject, topic
+
+
+def _attempt(db_session, student_id, subject_id, score, quiz_type="daily_check"):
+    quiz = Quiz(subject_id=subject_id, type=quiz_type, title="check")
+    db_session.add(quiz)
+    db_session.flush()
+    db_session.add(QuizAttempt(student_id=student_id, quiz_id=quiz.id, score=score,
+                               completed_at=datetime.now(timezone.utc)))
+    db_session.commit()
+
+
+def test_minutes_alone_move_the_day_to_the_quiz_but_keep_the_lock(client, db_session):
+    token, student = _student(client, db_session, "quizphase@example.com")
+    headers = _quiz_goal(client, token)
+    assert client.get("/study-lock/today", headers=headers).json()["phase"] == "study"
+
+    _log(db_session, student.id, "quiz", 10 * 60)
+    state = client.get("/study-lock/today", headers=headers).json()
+    assert state["phase"] == "quiz"
+    assert state["should_lock"] is True
+    assert state["quiz_required"] is True
+
+
+def test_passing_the_daily_quiz_releases_the_lock(client, db_session):
+    token, student = _student(client, db_session, "quizpass@example.com")
+    headers = _quiz_goal(client, token)
+    subject, _topic_row = _topic(db_session, student.id)
+    _log(db_session, student.id, "quiz", 10 * 60)
+
+    _attempt(db_session, student.id, subject.id, 40.0)  # failed check
+    assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is True
+
+    _attempt(db_session, student.id, subject.id, 80.0, quiz_type="topic_test")  # wrong kind of quiz
+    assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is True
+
+    _attempt(db_session, student.id, subject.id, 60.0)  # exactly the pass mark
+    state = client.get("/study-lock/today", headers=headers).json()
+    assert state["phase"] == "done"
+    assert state["quiz_passed"] is True
+    assert state["should_lock"] is False
+
+
+def test_daily_quiz_waits_for_the_minutes(client, db_session):
+    token, _student_row = _student(client, db_session, "quizearly@example.com")
+    headers = _quiz_goal(client, token)
+    response = client.post("/study-lock/quiz", headers=headers)
+    assert response.status_code == 409
+
+
+def test_daily_quiz_is_built_from_what_was_studied_today(client, db_session, monkeypatch):
+    token, student = _student(client, db_session, "quizbuild@example.com")
+    headers = _quiz_goal(client, token)
+    _subject, topic = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 10 * 60)
+    event = db_session.query(StudySessionEvent).order_by(StudySessionEvent.id.desc()).first()
+    event.topic_id = topic.id
+    db_session.commit()
+
+    seen = {}
+
+    class StubLLM:
+        def generate(self, prompt, context, temperature=None):
+            seen["prompt"], seen["context"] = prompt, context
+            return _json.dumps({"questions": [
+                {"text": f"Q{i}", "type": "mcq", "options": ["a", "b", "c", "d"], "correct_answer": "a",
+                 "tolerance": None, "difficulty": d}
+                for i, d in enumerate(["easy", "easy", "medium", "medium", "hard"])
+            ]})
+
+    monkeypatch.setattr("app.services.llm_service.get_llm_service", lambda: StubLLM())
+    response = client.post("/study-lock/quiz", headers=headers)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["topics"] == ["Exploring Magnets"]
+    quiz = db_session.get(Quiz, body["quiz_id"])
+    assert quiz.type == "daily_check"
+    # The quiz page must be able to open it.
+    assert client.get(f"/quizzes/{body['quiz_id']}", headers=headers).status_code == 200
+    assert "north pole and a south pole" in seen["prompt"]
+    assert "Class 6" in seen["context"]
+
+
+def test_daily_quiz_needs_a_chapter_studied_today(client, db_session):
+    token, student = _student(client, db_session, "quiznotopic@example.com")
+    headers = _quiz_goal(client, token)
+    _log(db_session, student.id, "video", 10 * 60)  # no chapter linked
+    assert client.post("/study-lock/quiz", headers=headers).status_code == 422
+
+
+def test_changing_the_goal_needs_the_parent_code(client, db_session):
+    token, _student_row = _student(client, db_session, "tamper@example.com")
+    headers = _quiz_goal(client, token)  # sets code "parent99"
+    off = {"required_minutes": 10, "timezone": "UTC", "enforced": False}
+    assert client.put("/study-lock/goal", headers=headers, json=off).status_code == 403
+    assert client.put("/study-lock/goal", headers=headers,
+                      json={**off, "current_unlock_code": "wrong"}).status_code == 403
+    ok = client.put("/study-lock/goal", headers=headers, json={**off, "current_unlock_code": "parent99"})
+    assert ok.status_code == 200 and ok.json()["enforced"] is False

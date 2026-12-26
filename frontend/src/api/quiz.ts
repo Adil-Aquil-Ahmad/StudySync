@@ -1,7 +1,7 @@
 import client from "./client";
 
 export type QuestionType = "mcq" | "numerical" | "short_answer";
-export type QuizType = "topic_test" | "mock" | "revision";
+export type QuizType = "topic_test" | "mock" | "revision" | "daily_check";
 
 export interface QuestionPublic {
   id: number;
