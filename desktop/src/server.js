@@ -1,4 +1,5 @@
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
@@ -96,8 +97,13 @@ function aiEnvironment(config) {
   return env;
 }
 
+// Only this shell may ask the server to load a content pack: a fresh secret per start,
+// never shown to the page (see backend/app/api/routes/packs.py).
+let desktopToken = "";
+
 async function startServer(config, log = () => {}) {
   if (child) throw new Error("Server already running.");
+  desktopToken = crypto.randomBytes(24).toString("hex");
   const port = await freePort(config.port);
   const dataRoot = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataRoot, { recursive: true });
@@ -122,6 +128,7 @@ async function startServer(config, log = () => {}) {
       STUDYSYNC_DESKTOP_PIN_HASH: config.pinHash || "",
       STUDYSYNC_DEFAULT_MINUTES: String(config.minutes || 60),
       STUDYSYNC_TIMEZONE: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      STUDYSYNC_DESKTOP_TOKEN: desktopToken,
       CORS_ORIGINS: `["http://127.0.0.1:${port}"]`,
     },
   });
@@ -158,4 +165,20 @@ function stopServer() {
   });
 }
 
-module.exports = { startServer, stopServer, aiEnvironment };
+/** POST JSON to the running server as the shell. Resolves { status, body }. */
+async function callServer(url, pathname, body) {
+  const response = await fetch(new URL(pathname, url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-StudySync-Desktop": desktopToken },
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // no body
+  }
+  return { status: response.status, body: data };
+}
+
+module.exports = { startServer, stopServer, aiEnvironment, callServer };

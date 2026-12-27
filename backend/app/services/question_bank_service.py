@@ -84,7 +84,7 @@ def clean_text(text: str) -> str:
 
 
 def fingerprint(text: str) -> str:
-    normal = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    normal = re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", (text or "").lower()).strip()
     return hashlib.sha1(normal.encode()).hexdigest()
 
 
@@ -241,13 +241,23 @@ def fetch_page(url: str) -> WebPage:
 # Parsing "Question N. ... Answer: ..." text
 # ---------------------------------------------------------------------------
 
-QUESTION_START = re.compile(r"^(?:question|ques|q)\s*\.?\s*(\d{1,3})\s*[.:)]?\s*(.*)$", re.IGNORECASE)
+# Hindi and Sanskrit pages write "प्रश्न 1." / "प्रश्नः 1" and "उत्तर:" / "उत्तरम्".
+_NOT_DEVANAGARI_AFTER = r"(?![\u0900-\u097f])"
+QUESTION_START = re.compile(
+    r"^(?:question|ques|q|प्रश्नः?)\s*\.?\s*(\d{1,3})\s*[.:)।]?\s*(.*)$", re.IGNORECASE
+)
 NUMBERED_START = re.compile(r"^(\d{1,3})\s*[.)]\s*(.*)$")
-ANSWER_START = re.compile(r"^(?:answer|ans|solution|sol)\s*[.:\-]?\s*(.*)$", re.IGNORECASE)
-OPTION_LINE = re.compile(r"^\(([a-dA-D])\)\s*(.+)$|^([a-dA-D])[.)]\s+(.+)$")
+ANSWER_START = re.compile(
+    r"^(?:answer|ans|solution|sol|उत्तर(?:म्)?" + _NOT_DEVANAGARI_AFTER + r")\s*[.:\-]?\s*(.*)$", re.IGNORECASE
+)
+OPTION_LINE = re.compile(r"^\(([a-dA-Dकखगघ])\)\s*(.+)$|^([a-dA-D])[.)]\s+(.+)$")
+# Hindi option letters (क)(ख)(ग)(घ) are the same choices as (a)(b)(c)(d).
+HINDI_LETTERS = {"क": "a", "ख": "b", "ग": "c", "घ": "d"}
+TRUE_FALSE_WORDS = {"true": "True", "false": "False", "सही": "सही", "गलत": "गलत", "ग़लत": "गलत"}
 SECTION_LINE = re.compile(
     r"(type questions|multiple choice|mcqs?\b|fill in the blanks?|true or false|match the|"
-    r"assertion|case based|competency|very short|short answer|long answer|extra questions)",
+    r"assertion|case based|competency|very short|short answer|long answer|extra questions|"
+    r"बहुविकल्पीय|रिक्त स्थान|सही (?:या|/|और) गलत|सही-गलत|अति लघु|लघु उत्तरीय|दीर्घ उत्तरीय|अतिरिक्त प्रश्न)",
     re.IGNORECASE,
 )
 # The page showed a picture we do not have; the question cannot be asked without it.
@@ -260,15 +270,15 @@ NEEDS_PICTURE = re.compile(
 
 def _section_kind(section: str | None) -> tuple[str, float | None]:
     s = (section or "").lower()
-    if "multiple choice" in s or re.search(r"\bmcq", s):
+    if "multiple choice" in s or re.search(r"\bmcq", s) or "बहुविकल्पीय" in s:
         return "mcq", 1.0
-    if "true or false" in s:
+    if "true or false" in s or re.search(r"सही.{0,4}गलत", s):
         return "true_false", 1.0
-    if "fill in" in s or "very short" in s:
+    if "fill in" in s or "very short" in s or "रिक्त" in s or "अति लघु" in s:
         return "short_answer", 1.0
-    if "short answer" in s:
+    if "short answer" in s or "लघु उत्तरीय" in s:
         return "short_answer", 3.0
-    if "long answer" in s:
+    if "long answer" in s or "दीर्घ" in s:
         return "long_answer", 5.0
     return "", None
 
@@ -282,7 +292,8 @@ def _finish_item(question_lines: list[str], answer_lines: list[str], section: st
     for line in text_lines:
         match = OPTION_LINE.match(line)
         if match:
-            options.append(((match.group(1) or match.group(3)).lower(), (match.group(2) or match.group(4)).strip()))
+            letter = (match.group(1) or match.group(3)).lower()
+            options.append((HINDI_LETTERS.get(letter, letter), (match.group(2) or match.group(4)).strip()))
         else:
             stem.append(line)
     answer = "\n".join(l.strip() for l in answer_lines if l and l.strip()).strip() or None
@@ -291,6 +302,11 @@ def _finish_item(question_lines: list[str], answer_lines: list[str], section: st
     text = " ".join(stem).strip()
     if len(text) < 8 or NEEDS_PICTURE.search(text):
         return None
+    # Answer-key style "Who was Kharag Singh? A dacoit": a few words after the only
+    # question mark, with no separate answer line, are the answer.
+    inline = re.match(r"^(.{8,}?[?？])\s+([^?？]{1,40})$", text)
+    if inline and not answer and not options and len(inline.group(2).split()) <= 4:
+        text, answer = inline.group(1).strip(), inline.group(2).strip(" .।")
 
     item = BankItem(text=text, answer=answer, section=section, source_url=url, marks=marks)
 
@@ -301,9 +317,9 @@ def _finish_item(question_lines: list[str], answer_lines: list[str], section: st
         by_letter = dict(options)
         if answer:
             first = answer.splitlines()[0].strip()
-            pick = re.match(r"^\(?([a-dA-D])\)?(?:[.)\s]|$)", first)
+            pick = re.match(r"^\(?([a-dA-Dकखगघ])\)?(?:[.)\s]|$)", first)
             if pick:
-                chosen = pick.group(1).lower()
+                chosen = HINDI_LETTERS.get(pick.group(1), pick.group(1).lower())
             else:
                 for letter, option in options:
                     if option.lower().rstrip(".") == first.lower().rstrip("."):
@@ -317,10 +333,11 @@ def _finish_item(question_lines: list[str], answer_lines: list[str], section: st
         # Sub-parts like "(a) 8/3 (b) 12/7", not choices: keep them in the question.
         item.text = text + " " + " ".join(f"({l}) {o}" for l, o in options)
 
-    if answer and answer.strip(" .").lower() in {"true", "false"}:
+    verdict = TRUE_FALSE_WORDS.get(answer.strip(" .।").lower()) if answer else None
+    if verdict:
         item.type = "mcq"
-        item.options = ["True", "False"]
-        item.answer = answer.strip(" .").capitalize()
+        item.options = ["True", "False"] if verdict in {"True", "False"} else ["सही", "गलत"]
+        item.answer = verdict
         item.marks = 1.0
         return item
 
@@ -367,6 +384,10 @@ def parse_qa_text(text: str, url: str | None = None) -> list[BankItem]:
         if start:
             flush()
             question = [start.group(2)] if start.group(2) else []
+            continue
+        if question is not None and answer is None and question and line.strip(" .।").lower() in TRUE_FALSE_WORDS:
+            # "Statement" then a bare "सही"/"True" line: the line is the answer.
+            answer = [line]
             continue
         if question is not None and answer is None:
             begin = ANSWER_START.match(line)
@@ -575,7 +596,7 @@ _MATCH_IGNORE = STOPWORDS | {
 
 
 def _match_words(text: str) -> set[str]:
-    words = re.findall(r"[a-z]+", (text or "").lower())
+    words = re.findall(r"[a-z]+|[\u0900-\u097f]+", (text or "").lower())
     stems = set()
     for w in words:
         if w in _MATCH_IGNORE or len(w) < 3:
@@ -608,9 +629,12 @@ def chapter_links(page: WebPage, topics: list) -> dict[int, str]:
     for url, text in page.links:
         if urlparse(url).scheme not in {"http", "https"} or url.rstrip("/") == page.url.rstrip("/"):
             continue
-        if re.search(r"\bhindi\b", text, re.IGNORECASE):
-            continue
+        # A "Hindi" link on an English book's page is the Hindi-medium version of the
+        # chapter; on a Hindi book's page it is the chapter itself.
+        hindi_link = bool(re.search(r"\bhindi\b", text, re.IGNORECASE))
         for topic in topics:
+            if hindi_link and not re.search(r"[\u0900-\u097f]", topic.title):
+                continue
             score = title_match(topic.title, text)
             if score >= MIN_TITLE_MATCH and score > found.get(topic.id, (0.0, ""))[0]:
                 found[topic.id] = (score, url)
@@ -764,6 +788,17 @@ def backup_quiz(
                 GeneratedQuestion(text=item.text, type="mcq", options=item.options, correct_answer=item.answer,
                                   difficulty="easy")
             )
+    # Too few blanks (a Hindi chapter gets none): fill the quiz from the rest of the bank.
+    for q in [q for q in bank if q not in picked][: max(0, count - len(chosen))]:
+        chosen.append(
+            GeneratedQuestion(
+                text=q.text,
+                type="mcq" if q.type == "mcq" else "short_answer",
+                options=q.options if q.type == "mcq" else None,
+                correct_answer=q.answer,
+                difficulty="easy" if (q.marks or 1) <= 1 else "medium",
+            )
+        )
     if not chosen:
         raise ValueError(
             "The AI is unavailable and this chapter has no backup questions yet. Upload the book's PDF or add a "

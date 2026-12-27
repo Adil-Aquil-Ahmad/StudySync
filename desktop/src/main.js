@@ -4,8 +4,9 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const { verifyOverrideCode } = require("./override");
 const machineConfig = require("./config");
-const { startServer, stopServer } = require("./server");
+const { startServer, stopServer, callServer } = require("./server");
 const aiKeys = require("./keys");
+const contentPacks = require("./packs");
 
 /**
  * Development: `npm run dev` sets STUDYSYNC_URL to the Vite server and the shell just
@@ -398,11 +399,61 @@ async function startLocalServer() {
   return url;
 }
 
+/**
+ * Offer any content pack lying in Downloads, the home folder or on a USB stick. Loading
+ * one adds an account's books and prepared material; it unlocks nothing, since every
+ * account on this machine keeps the parent's study lock.
+ */
+async function offerContentPacks(url) {
+  for (const pack of contentPacks.newPacks(contentPacks.searchFolders(), config)) {
+    const info = await callServer(url, "/api/packs/inspect", { path: pack.file });
+    process.stdout.write(`[packs] found ${pack.file} (${info.status})\n`);
+    if (info.status !== 200) continue;
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "question",
+      title: "Content pack found",
+      message: `Load the StudySync content pack "${pack.name}"?`,
+      detail: `${contentPacks.describe(info.body)}\n\nEverything in it works without an AI key.`,
+      buttons: ["Load it", "Not now", "Never for this file"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 2) {
+      config = { ...config, declinedPacks: [...(config.declinedPacks || []), pack.key] };
+      machineConfig.save(config);
+    }
+    if (response !== 0) continue;
+
+    const result = await callServer(url, "/api/packs/import", { path: pack.file });
+    if (result.status !== 200) {
+      await dialog.showMessageBox(mainWindow, {
+        type: "error",
+        title: "Content pack not loaded",
+        message: "StudySync could not load that content pack.",
+        detail: String(result.body?.detail || `Error ${result.status}`),
+      });
+      continue;
+    }
+    config = { ...config, loadedPacks: [...(config.loadedPacks || []), pack.key] };
+    machineConfig.save(config);
+    const added = result.body.added || {};
+    const skipped = (result.body.skipped_books || []).length;
+    await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      title: "Content pack loaded",
+      message: `Loaded ${added.subject || 0} books for ${result.body.email}.`,
+      detail: `${result.body.created_account ? "Sign in with that email and the password the account was given." : "They were added to the existing account."}${skipped ? `\n${skipped} books it already had were left as they were.` : ""}${result.body.moved_to ? `\nMoved up to ${result.body.moved_to}. Earlier books and results are kept under "Earlier classes".` : ""}`,
+    });
+    if (mainWindow) mainWindow.reload();
+  }
+}
+
 async function boot() {
   try {
     const url = await startLocalServer();
     createWindow(url);
     startPolling();
+    offerContentPacks(url).catch((error) => process.stdout.write(`[packs] ${error.message}\n`));
   } catch (error) {
     quitting = true;
     await dialog.showMessageBox({
@@ -440,6 +491,9 @@ ipcMain.handle("setup:system-info", () => {
 /** Ask the provider whether a key works. The key goes only to that provider. */
 ipcMain.handle("setup:check-key", (_event, provider, key) => checkKey(provider, key));
 
+/** Content packs waiting to be loaded: with one, AI keys become optional. */
+ipcMain.handle("setup:packs", () => contentPacks.newPacks(contentPacks.searchFolders(), config).map((p) => p.name));
+
 async function checkKey(provider, key) {
   try {
     const response = provider === "gemini"
@@ -473,6 +527,7 @@ ipcMain.handle("setup:finish", async (_event, payload) => {
     createWindow(url);
     startPolling();
     if (setupWindow) setupWindow.close();
+    offerContentPacks(url).catch((error) => process.stdout.write(`[packs] ${error.message}\n`));
     return { ok: true };
   } catch (error) {
     return { ok: false, message: `StudySync could not start: ${error.message}` };
@@ -500,7 +555,8 @@ ipcMain.handle("keys:save", async (_event, payload) => {
     return { ok: false, message: "That parent PIN is not right." };
   }
   const next = aiKeys.applyEdits(config, payload);
-  if ((config.build || "lite") === "lite" && next.gemini.length + next.groq.length === 0) {
+  const hasPack = (config.loadedPacks || []).length > 0;
+  if ((config.build || "lite") === "lite" && !hasPack && next.gemini.length + next.groq.length === 0) {
     return { ok: false, message: "Keep at least one key: without one the AI parts cannot work." };
   }
   config = { ...config, geminiKeys: next.gemini, groqKeys: next.groq };

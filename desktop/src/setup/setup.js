@@ -8,7 +8,21 @@ window.setup.systemInfo().then((info) => {
   updateKeysHint();
 });
 
+let packNames = [];
+window.setup.packs().then((names) => {
+  packNames = names;
+  if (!names.length) return;
+  const note = $("pack-note");
+  note.textContent = `Content pack found (${names.join(", ")}). It is loaded when setup finishes, and works without AI keys, so keys are optional.`;
+  note.classList.remove("hidden");
+  updateKeysHint();
+});
+
 function updateKeysHint() {
+  if (packNames.length) {
+    $("keys-hint").textContent = "Optional: a key adds new AI quizzes and the AI mentor. Gemini: aistudio.google.com/apikey, Groq: console.groq.com/keys.";
+    return;
+  }
   $("keys-hint").textContent = build() === "nemotron"
     ? "Optional with Nemotron: a key is used as a backup when the local model is busy. Gemini: aistudio.google.com/apikey, Groq: console.groq.com/keys."
     : "Add at least one. Both are free: a Gemini key from aistudio.google.com/apikey, a Groq key from console.groq.com/keys.";
@@ -75,7 +89,9 @@ $("finish").addEventListener("click", async () => {
   const pin = $("pin").value;
   const fail = (msg) => { status.textContent = msg; status.className = "status bad"; };
 
-  if (build() === "lite" && !geminiKeys.length && !groqKeys.length) return fail("Lite needs at least one AI key.");
+  if (build() === "lite" && !packNames.length && !geminiKeys.length && !groqKeys.length) {
+    return fail("Lite needs at least one AI key (or a content pack).");
+  }
   const minutes = Number($("minutes").value);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 720) return fail("Minutes per day must be a whole number from 5 to 720.");
   if (pin.length < 4) return fail("The PIN must be at least 4 characters.");

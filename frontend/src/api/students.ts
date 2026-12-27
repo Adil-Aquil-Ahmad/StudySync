@@ -27,3 +27,15 @@ export async function getMe(): Promise<StudentProfile> {
   const { data } = await client.get<StudentProfile>("/students/me");
   return data;
 }
+
+/** Move to another class (school: grade) or year/semester (university). The old
+ *  enrollment is kept, inactive, so earlier books and results stay with it. */
+export async function changeClass(change: {
+  grade?: number;
+  year?: number;
+  semester?: number;
+  academic_year?: string;
+}): Promise<StudentProfile> {
+  const { data } = await client.post<StudentProfile>("/students/me/class", change);
+  return data;
+}

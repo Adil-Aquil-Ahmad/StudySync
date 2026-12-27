@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # on the machine starts with the study lock on, protected by the parent's PIN.
     studysync_desktop_pin_hash: str = ""
     studysync_default_minutes: int = 60
+    # Desktop builds only: a secret the shell sets on each start. Requests that load a
+    # content pack must carry it, so a page inside the app cannot load one itself.
+    studysync_desktop_token: str = ""
     studysync_timezone: str = "UTC"
 
     jwt_secret_key: str = "change-me-in-.env"

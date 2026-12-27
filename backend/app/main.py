@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import (
     activity,
     question_bank,
+    packs,
     analytics,
     auth,
     books,
@@ -40,6 +41,7 @@ app.include_router(auth.router)
 app.include_router(students.router)
 app.include_router(books.router)
 app.include_router(question_bank.router)
+app.include_router(packs.router)
 app.include_router(syllabus.router)
 app.include_router(syllabus_import.router)
 app.include_router(goals.router)

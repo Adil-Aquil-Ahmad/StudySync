@@ -85,6 +85,8 @@ def delete_subject_and_contents(db, subject) -> dict[str, int]:
     from pathlib import Path
 
     from app.models.attempt import QuizAttempt
+    from app.models.paper_submission import PaperQuestionMark, PaperSubmission, PaperSubmissionImage
+    from app.models.study_session import StudySessionEvent
     from app.models.progress import StudentTopicProgress
     from app.models.question import Question
     from app.models.question_paper import PastPaperQuestion, QuestionPaper
@@ -113,6 +115,16 @@ def delete_subject_and_contents(db, subject) -> dict[str, int]:
     removed["attempts"] = db.query(QuizAttempt).filter(QuizAttempt.id.in_(attempt_ids)).delete(**opts)
     removed["questions"] = db.query(Question).filter(Question.id.in_(question_ids)).delete(**opts)
     removed["quizzes"] = db.query(Quiz).filter(Quiz.id.in_(quiz_ids)).delete(**opts)
+    # Marked answer sheets point at the paper's questions, so they go first.
+    submission_ids = [
+        row[0] for row in db.query(PaperSubmission.id).filter(PaperSubmission.paper_id.in_(paper_ids)).all()
+    ] or [-1]
+    db.query(PaperQuestionMark).filter(PaperQuestionMark.submission_id.in_(submission_ids)).delete(**opts)
+    db.query(PaperSubmissionImage).filter(PaperSubmissionImage.submission_id.in_(submission_ids)).delete(**opts)
+    removed["submissions"] = db.query(PaperSubmission).filter(PaperSubmission.id.in_(submission_ids)).delete(**opts)
+    # Study sessions keep their history; they just stop pointing at the deleted book.
+    db.query(StudySessionEvent).filter(StudySessionEvent.paper_id.in_(paper_ids)).update({StudySessionEvent.paper_id: None}, **opts)
+    db.query(StudySessionEvent).filter(StudySessionEvent.topic_id.in_(topic_ids)).update({StudySessionEvent.topic_id: None}, **opts)
     removed["paper_questions"] = db.query(PastPaperQuestion).filter(
         PastPaperQuestion.paper_id.in_(paper_ids)).delete(**opts)
     removed["papers"] = db.query(QuestionPaper).filter(QuestionPaper.id.in_(paper_ids)).delete(**opts)

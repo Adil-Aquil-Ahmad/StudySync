@@ -418,3 +418,51 @@ def test_the_daily_lock_quiz_still_opens_when_every_key_has_run_out(client, db_s
     quiz = db_session.get(Quiz, response.json()["quiz_id"])
     assert quiz.type == "daily_check" and len(quiz.questions) >= 3
     assert all(q.type == "mcq" and q.correct_answer in q.options for q in quiz.questions)
+
+
+def test_hindi_pages_give_questions_answers_choices_and_true_false():
+    text = """बहुविकल्पीय प्रश्न (MCQs)
+प्रश्न 1. ध्यानचंद का जन्म किस वर्ष हुआ था?
+(क) 1904
+(ख) 1905
+(ग) 1906
+(घ) 1907
+उत्तर
+(क) 1904
+अति लघु उत्तरीय प्रश्नोत्तर
+प्रश्न 2.
+ध्यानचंद ने अपनी चोट का बदला लेने के लिए क्या किया?
+उत्तर:
+उन्होंने लगातार छह गोल किए।
+प्रश्न 3. ध्यानचंद ने बदला गुस्से से लिया।
+गलत
+प्रश्न 4. खड्गसिंह कौन था? डाकू"""
+    items = bank.parse_qa_text(text)
+    assert [(i.type, i.answer) for i in items] == [
+        ("mcq", "1904"), ("short_answer", "उन्होंने लगातार छह गोल किए।"), ("mcq", "गलत"), ("short_answer", "डाकू"),
+    ]
+    assert items[0].options == ["1904", "1905", "1906", "1907"] and items[2].options == ["सही", "गलत"]
+    assert items[3].text == "खड्गसिंह कौन था?"
+
+
+def test_different_hindi_questions_are_not_taken_for_duplicates():
+    from app.services.question_bank_service import fingerprint
+
+    assert fingerprint("गोल पाठ की विधा क्या है?") != fingerprint("ध्यानचंद कौन थे?")
+    assert fingerprint("What is a magnet?") == fingerprint("what is a MAGNET")
+
+
+def test_a_hindi_books_chapters_match_hindi_link_text():
+    from app.services.question_bank_service import WebPage, chapter_links
+
+    class T:
+        def __init__(self, id, title):
+            self.id, self.title = id, title
+
+    page = WebPage(url="https://example.com/hindi/", title="Malhar", text="", links=[
+        ("https://example.com/ch1", "Class 6 Hindi Chapter 1 Extra Questions मातृभूमि"),
+        ("https://example.com/ch4", "Chapter 4 हार की जीत (कहानी) Extra Questions"),
+        ("https://example.com/sci-hindi", "Exploring Magnets Hindi Medium"),
+    ])
+    links = chapter_links(page, [T(1, "मातृभूमि"), T(4, "हार की जीत"), T(9, "Exploring Magnets")])
+    assert links == {1: "https://example.com/ch1", 4: "https://example.com/ch4"}

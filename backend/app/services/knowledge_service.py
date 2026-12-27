@@ -81,8 +81,13 @@ class ExtractedConcepts(BaseModel):
 
 
 def slugify(text: str, fallback: str = "item") -> str:
-    ascii_text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")[:80].strip("-")
+    # Accents fold to plain letters ("Café" -> "cafe"); Devanagari has no such form and
+    # is kept as it is, or every Hindi concept would end up with the same empty slug.
+    folded = "".join(
+        ch if "\u0900" <= ch <= "\u097f" else unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
+        for ch in (text or "")
+    )
+    slug = re.sub(r"[^a-z0-9\u0900-\u097f]+", "-", folded.lower()).strip("-")[:80].strip("-")
     if not slug or slug in RESERVED_NAMES:
         slug = f"{fallback}-{slug}" if slug else fallback
     return slug

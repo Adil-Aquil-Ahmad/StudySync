@@ -17,6 +17,7 @@ import {
   type ChapterPublic,
   type ExtractedBook,
 } from "../api/books";
+import { getMe } from "../api/students";
 
 function errorDetail(error: unknown, fallback: string): string {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
@@ -46,6 +47,13 @@ export default function Books() {
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
 
   const { data: books } = useQuery({ queryKey: ["books"], queryFn: listBooks });
+  const { data: profile } = useQuery({ queryKey: ["students", "me"], queryFn: getMe });
+  // After moving up a class, last year's books stay but are folded away below.
+  const currentGrade = profile?.enrollments.find((e) => e.active && e.education_level === "school")?.grade ?? null;
+  const isEarlier = (b: { grade: number | null }) => currentGrade !== null && b.grade !== null && b.grade < currentGrade;
+  const currentBooks = (books ?? []).filter((b) => !isEarlier(b));
+  const earlierBooks = (books ?? []).filter(isEarlier);
+  const [showEarlier, setShowEarlier] = useState(false);
 
   const { data: book } = useQuery({
     queryKey: ["books", selectedBookId],
@@ -313,8 +321,13 @@ export default function Books() {
         {(books ?? []).length === 0 ? (
           <p className="text-sm text-slate-500">No books yet.</p>
         ) : (
+          <>
+          {[currentBooks, ...(showEarlier ? [earlierBooks] : [])].map((group, index) => (
+          <div key={index} className={index ? "mt-3 border-t border-slate-100 pt-3" : ""}>
+          {index === 1 && <p className="mb-2 text-xs font-semibold uppercase text-slate-400">Earlier classes</p>}
           <div className="flex flex-wrap gap-2">
-            {(books ?? []).map((b) => (
+            {group.map((b) => (
+
               <div
                 key={b.id}
                 className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
@@ -367,6 +380,18 @@ export default function Books() {
               </div>
             ))}
           </div>
+          </div>
+          ))}
+          {earlierBooks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowEarlier((v) => !v)}
+              className="mt-3 text-xs font-semibold text-indigo-600 hover:underline"
+            >
+              {showEarlier ? "Hide earlier classes" : `Earlier classes (${earlierBooks.length} books)`}
+            </button>
+          )}
+          </>
         )}
       </section>
 

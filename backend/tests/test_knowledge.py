@@ -85,11 +85,15 @@ def _build_all(client, headers, monkeypatch):
 # ------------------------------------------------------------------ unit
 
 
-def test_slugify_is_ascii_and_avoids_reserved_names():
+def test_slugify_folds_accents_keeps_hindi_and_avoids_reserved_names():
     assert knowledge_service.slugify("Banker's Algorithm!") == "banker-s-algorithm"
     assert knowledge_service.slugify("Ångström units") == "angstrom-units"
     assert knowledge_service.slugify("index", "concept") == "concept-index"
-    assert knowledge_service.slugify("गणित", "concept") == "concept"
+    # Hindi concepts keep their letters: dropped, every concept in a Hindi chapter
+    # would share one slug and the chapter's map could not be stored.
+    assert knowledge_service.slugify("गणित", "concept") == "गणित"
+    assert knowledge_service.slugify("प्रकृति का चित्रण") == "प्रकृति-का-चित्रण"
+    assert knowledge_service.slugify("!!!", "concept") == "concept"
 
 
 def test_extract_concepts_parses_dedupes_and_drops_self_prerequisites(client, db_session):

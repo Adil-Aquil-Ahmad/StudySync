@@ -309,7 +309,7 @@ export default function QuestionBankPanel({ book }: { book: BookDetail }) {
                       {q.options && <p className="mt-1 text-slate-500">Options: {q.options.join(" · ")}</p>}
                       {q.answer && <p className="mt-1 whitespace-pre-line text-emerald-700">Answer: {q.answer}</p>}
                       <p className="mt-1 text-[10px] uppercase tracking-wide text-slate-400">
-                        {q.source === "book" ? "from the book" : q.source === "web" ? "from a website" : "added by you"}
+                        {q.source === "book" ? "from the book" : q.source === "web" ? "from a website" : q.source === "ai" ? "written by AI" : "added by you"}
                         {q.marks ? ` · ${q.marks} mark${q.marks === 1 ? "" : "s"}` : ""}
                       </p>
                     </li>

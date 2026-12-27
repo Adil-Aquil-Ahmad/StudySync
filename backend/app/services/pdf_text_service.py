@@ -36,8 +36,22 @@ def open_document(file_bytes: bytes) -> pymupdf.Document:
     return pymupdf.open(stream=file_bytes, filetype="pdf")
 
 
+# NCERT's Hindi and Sanskrit PDFs draw some vowel signs twice, so their text layer
+# reads "मेेरा" for "मेरा". A Devanagari sign never legitimately repeats, so a run of
+# the same sign is collapsed to one. The zero-width joiners those fonts scatter
+# between letters are dropped too, since they break word matching.
+DOUBLED_DEVANAGARI_SIGN = re.compile(r"([\u0900-\u0903\u093a-\u094f\u0951-\u0957\u0962\u0963])\1+")
+STRAY_JOINERS = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
+
+
+def clean_page_text(text: str) -> str:
+    if not re.search(r"[\u0900-\u097f]", text):
+        return text
+    return DOUBLED_DEVANAGARI_SIGN.sub(r"\1", STRAY_JOINERS.sub("", text))
+
+
 def extract_pages(doc: pymupdf.Document) -> list[str]:
-    return [page.get_text("text") for page in doc]
+    return [clean_page_text(page.get_text("text")) for page in doc]
 
 
 # Scans are read with Tesseract on this machine, so uploading a scanned book never
