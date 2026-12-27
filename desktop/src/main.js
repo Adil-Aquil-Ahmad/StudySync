@@ -73,6 +73,8 @@ let refocusTimer = null;
 // A watchdog launch waits for its first lock answer before showing anything.
 let watchdogPending = WATCHDOG;
 const WATCHDOG_ANSWER_TIMEOUT_MS = 90 * 1000;
+// Opened by hand while a guard launch was still starting its server.
+let showWhenReady = false;
 
 function createWindow(url) {
   mainWindow = new BrowserWindow({
@@ -92,7 +94,7 @@ function createWindow(url) {
   mainWindow.loadURL(url);
   appUrl = url;
   mainWindow.once("ready-to-show", () => {
-    if (!WATCHDOG) mainWindow.show();
+    if (!WATCHDOG || showWhenReady) mainWindow.show();
   });
   // Ask for the lock state as soon as the page can answer: a poll sent while the page
   // was still loading is lost, and a guard launch waits for this answer.
@@ -381,8 +383,13 @@ if (!isPrimaryInstance) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (watchdogPending) return; // still deciding whether to show at all
+    // Opened by hand: someone wants the window, so stop waiting and show it (the lock
+    // still decides whether it holds the screen). Still starting: show it when ready.
+    watchdogPending = false;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      showWhenReady = true;
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -517,6 +524,14 @@ async function boot() {
     offerContentPacks(url).catch((error) => process.stdout.write(`[packs] ${error.message}\n`));
   } catch (error) {
     quitting = true;
+    process.stdout.write(`[server] did not start: ${error && error.message ? error.message : error}\n`);
+    if (WATCHDOG && !showWhenReady) {
+      // A guard launch must not sit on an error box nobody asked for: that kept the
+      // process alive, so the guard never retried and opening StudySync by hand did
+      // nothing. Quit; the guard tries again shortly.
+      app.quit();
+      return;
+    }
     await dialog.showMessageBox({
       type: "error",
       title: "StudySync could not start",
