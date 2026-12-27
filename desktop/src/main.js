@@ -57,6 +57,16 @@ const BLOCKED_SHORTCUTS = [
  */
 const WATCHDOG = process.argv.includes("--watchdog");
 
+// An error nobody catches during start-up would leave StudySync running with no window,
+// holding the one-StudySync slot. Log it, and quit if there is still no window.
+process.on("unhandledRejection", (error) => {
+  process.stdout.write(`[studysync] unexpected error: ${error && error.stack ? error.stack : error}\n`);
+  if (!mainWindow && !setupWindow) {
+    quitting = true;
+    app.quit();
+  }
+});
+
 let mainWindow = null;
 let appUrl = DEV_URL;
 let pollTimer = null;
@@ -409,7 +419,16 @@ app.whenReady().then(() => {
     createWindow(DEV_URL);
     startPolling();
   } else {
-    config = machineConfig.load();
+    try {
+      config = machineConfig.load();
+    } catch (error) {
+      // Never sit running with no window: that holds the one-StudySync slot, so neither
+      // the guard nor a hand launch could start a working copy.
+      process.stdout.write(`[config] could not load settings: ${error.message}\n`);
+      quitting = true;
+      app.quit();
+      return;
+    }
     if (config.setupDone) boot();
     else openSetup();
   }
