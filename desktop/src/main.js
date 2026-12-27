@@ -72,6 +72,7 @@ let overrideBlockedUntil = 0;
 let refocusTimer = null;
 // A watchdog launch waits for its first lock answer before showing anything.
 let watchdogPending = WATCHDOG;
+const WATCHDOG_ANSWER_TIMEOUT_MS = 90 * 1000;
 
 function createWindow(url) {
   mainWindow = new BrowserWindow({
@@ -82,6 +83,9 @@ function createWindow(url) {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      // A guard launch starts hidden; throttling a hidden page could delay the lock
+      // answer it is waiting for.
+      backgroundThrottling: false,
     },
   });
 
@@ -90,6 +94,24 @@ function createWindow(url) {
   mainWindow.once("ready-to-show", () => {
     if (!WATCHDOG) mainWindow.show();
   });
+  // Ask for the lock state as soon as the page can answer: a poll sent while the page
+  // was still loading is lost, and a guard launch waits for this answer.
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) setTimeout(() => mainWindow?.webContents.send("lock:poll"), 1500);
+  });
+  if (watchdogPending) {
+    // Never sit hidden: with no answer in time, hold the screen as on the sign-in page.
+    // The parent PIN still works offline, so this cannot trap the computer.
+    setTimeout(() => {
+      if (!watchdogPending || !mainWindow || mainWindow.isDestroyed()) return;
+      watchdogPending = false;
+      process.stdout.write("[lock] guard launch got no lock answer in time; holding the screen\n");
+      remoteShouldLock = Boolean(config.setupDone) && !overriddenToday();
+      if (!remoteShouldLock) { quitting = true; app.quit(); return; }
+      mainWindow.show();
+      applyLock(desiredLock());
+    }, WATCHDOG_ANSWER_TIMEOUT_MS);
+  }
 
   // While locked, a close request is refused rather than honoured.
   mainWindow.on("close", (event) => {
@@ -229,6 +251,7 @@ ipcMain.on("lock:state", (_event, state) => {
   remoteShouldLock = Boolean(state && state.should_lock);
   if (watchdogPending) {
     watchdogPending = false;
+    process.stdout.write(`[lock] guard launch: should_lock=${remoteShouldLock} overridden=${overriddenToday()}\n`);
     if (!remoteShouldLock || overriddenToday()) {
       // Today is done or the lock is off: the student closed StudySync legitimately.
       quitting = true;
@@ -326,6 +349,30 @@ ipcMain.on("lock:release", (_event, _reason, code) => {
 });
 
 ipcMain.handle("lock:idle-seconds", () => powerMonitor.getSystemIdleTime());
+
+/** Whether a parent PIN ended today's lock, so the page can offer "Lock again". */
+ipcMain.handle("lock:overridden", () => overriddenToday());
+
+/**
+ * Put today's lock back after a parent PIN ended it, e.g. after a parent used the PC for
+ * a moment. Needs no PIN: it only ever makes the lock stricter.
+ */
+ipcMain.handle("lock:relock", async () => {
+  if (config.systemLock) {
+    const result = await systemLock.run("relock", {});
+    if (!result.ok) return { ok: false, message: result.message };
+    config = machineConfig.load();
+  } else {
+    config = { ...config };
+    delete config.overrideDay;
+    if (config.setupDone) machineConfig.save(config);
+  }
+  // Hold the screen now; the next poll confirms whether today is still unfinished.
+  remoteShouldLock = true;
+  applyLock(desiredLock());
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("lock:poll");
+  return { ok: true, message: "The study lock is back on." };
+});
 
 // One StudySync at a time. A second launch (the watchdog, or a double-click) just
 // brings the running one forward.
@@ -512,7 +559,10 @@ async function checkKey(provider, key) {
   try {
     const response = provider === "gemini"
       ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`)
-      : await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` } });
+      : provider === "youtube"
+        // One cheap read (1 quota unit) that any working Data API key may make.
+        ? await fetch(`https://www.googleapis.com/youtube/v3/videos?part=id&id=dQw4w9WgXcQ&key=${encodeURIComponent(key)}`)
+        : await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` } });
     if (response.ok) return { ok: true, message: "Key works." };
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       return { ok: false, message: "That key was rejected. Check it was copied in full." };
@@ -579,9 +629,10 @@ ipcMain.handle("keys:save", async (_event, payload) => {
   if ((config.build || "lite") === "lite" && !hasPack && next.gemini.length + next.groq.length === 0) {
     return { ok: false, message: "Keep at least one key: without one the AI parts cannot work." };
   }
-  config = { ...config, geminiKeys: next.gemini, groqKeys: next.groq };
+  config = { ...config, geminiKeys: next.gemini, groqKeys: next.groq, youtubeKeys: next.youtube };
   delete config.geminiKey;
   delete config.groqKey;
+  delete config.youtubeKey;
   machineConfig.save(config);
 
   setTimeout(async () => {
@@ -596,6 +647,6 @@ ipcMain.handle("keys:save", async (_event, payload) => {
   }, 400);
   return {
     ok: true,
-    message: `Saved ${next.gemini.length} Gemini and ${next.groq.length} Groq key${next.groq.length === 1 ? "" : "s"}. Restarting…`,
+    message: `Saved ${next.gemini.length} Gemini, ${next.groq.length} Groq and ${next.youtube.length} YouTube key${next.youtube.length === 1 ? "" : "s"}. Restarting…`,
   };
 });

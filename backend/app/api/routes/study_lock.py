@@ -17,6 +17,7 @@ from app.schemas.study_lock import (
 from app.services.study_credit_service import (
     DAILY_QUIZ_TYPE,
     DEFAULT_REQUIRED_MINUTES,
+    new_topics_today,
     topics_studied_today,
     get_goal,
     record_override,
@@ -25,8 +26,9 @@ from app.services.study_credit_service import (
 
 router = APIRouter(prefix="/study-lock", tags=["study-lock"])
 
-# The daily check is short: it confirms the time was study, it is not an exam.
-DAILY_QUIZ_SLOTS = ["easy", "easy", "medium", "medium", "hard"]
+# The end-of-day test is a short paper on today's new chapters: mostly hard written
+# answers, and it cannot be handed in sooner than 30 minutes after it is set.
+DAILY_QUIZ_SLOTS = ["medium"] * 4 + ["hard"] * 8
 
 
 def _goal_public(goal: DailyStudyGoal) -> StudyGoalPublic:
@@ -126,11 +128,12 @@ def create_daily_quiz(
     current: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ) -> DailyQuizCreated:
-    """The end-of-day check on what was studied today. Passing it releases the lock.
+    """The end-of-day test. Passing it releases the lock.
 
-    Built from the topics the student actually spent today's time on, and from their own
-    material on those topics, like every other quiz. A failed check can be retaken with
-    a fresh quiz.
+    Set on the chapters first studied today, never on ones the student already knew,
+    from their own material on those chapters. A paper of mostly written answers that
+    cannot be handed in sooner than 30 minutes after it is set. A failed test can be
+    retaken with a fresh one.
     """
     from app.models.question import Question
     from app.models.quiz import Quiz
@@ -139,7 +142,7 @@ def create_daily_quiz(
     from app.services import rag_service
     from app.services.audience import describe_audience
     from app.services.llm_service import get_llm_service
-    from app.services.quiz_generation_service import generate_quiz_questions
+    from app.services.quiz_generation_service import PAPER_TYPE_MIX, generate_quiz_questions
 
     state = refresh_today(db, current.id)
     if state["phase"] != "quiz":
@@ -150,13 +153,17 @@ def create_daily_quiz(
             else "Today's study is already complete.",
         )
 
-    topic_ids = topics_studied_today(db, current.id)
+    # Today's new chapters. Only when no new chapter was required (every chapter already
+    # started) does it fall back to whatever was studied today.
+    topic_ids = new_topics_today(db, current.id)
+    if not topic_ids and state.get("new_topic_required_seconds", 0) == 0:
+        topic_ids = topics_studied_today(db, current.id)
     topics = [t for t in (db.get(SyllabusTopic, tid) for tid in topic_ids) if t is not None]
     topics = [t for t in topics if (s := db.get(Subject, t.subject_id)) is not None and s.student_id == current.id]
     if not topics:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Nothing studied today is linked to a chapter yet - study a chapter, then take the quiz.",
+            detail="No new chapter was studied today - study a chapter you have not done before, then take the test.",
         )
 
     budget = 8000 // len(topics)
@@ -165,15 +172,17 @@ def create_daily_quiz(
         for t in topics
     )
     subject = db.get(Subject, topics[0].subject_id)
-    title = "Today's check: " + ", ".join(t.title for t in topics)
+    title = "Today's test: " + ", ".join(t.title for t in topics)
     try:
         generated = generate_quiz_questions(
             get_llm_service(),
             title,
-            "A short check on what the student studied today, covering each listed chapter.",
+            "An end-of-day test paper on the chapters the student studied for the first time today, "
+            "covering each listed chapter.",
             DAILY_QUIZ_SLOTS,
             content=material,
             audience=describe_audience(db, current.id, subject),
+            type_mix=PAPER_TYPE_MIX,
         )
     except Exception as exc:
         # The lock must never hang on a dead AI key: fall back to the question bank
@@ -182,7 +191,9 @@ def create_daily_quiz(
 
         materials = {t.id: rag_service.material_for_topic(db, current.id, t, budget=budget) for t in topics}
         try:
-            generated = question_bank_service.backup_quiz(db, topics, len(DAILY_QUIZ_SLOTS), materials=materials)
+            generated = question_bank_service.backup_quiz(
+                db, topics, len(DAILY_QUIZ_SLOTS), materials=materials, prefer_written=True
+            )
         except ValueError as backup_error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

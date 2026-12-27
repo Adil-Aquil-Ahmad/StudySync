@@ -27,6 +27,8 @@ class QuizPublic(BaseModel):
     difficulty_band: str | None = None
     target_mix: dict[str, int] | None = None
     difficulty_reason: str | None = None
+    # The end-of-day test cannot be handed in before this time.
+    submit_opens_at: datetime | None = None
 
 
 class QuizListItem(BaseModel):

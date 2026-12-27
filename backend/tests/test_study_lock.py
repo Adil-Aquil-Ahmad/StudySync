@@ -22,7 +22,7 @@ def _student(client, db_session, email="lock@example.com"):
     return token, student
 
 
-def _log(db_session, student_id, event_type, seconds, when=None):
+def _log(db_session, student_id, event_type, seconds, when=None, topic_id=None):
     session = (
         db_session.query(StudySession)
         .filter(StudySession.student_id == student_id, StudySession.status == "active")
@@ -33,7 +33,8 @@ def _log(db_session, student_id, event_type, seconds, when=None):
         db_session.add(session)
         db_session.flush()
     event = StudySessionEvent(
-        session_id=session.id, type=event_type, title=f"{event_type} work", duration_seconds=seconds
+        session_id=session.id, type=event_type, title=f"{event_type} work", duration_seconds=seconds,
+        topic_id=topic_id,
     )
     if when is not None:
         event.created_at = when
@@ -345,8 +346,8 @@ def test_minutes_alone_move_the_day_to_the_quiz_but_keep_the_lock(client, db_ses
 def test_passing_the_daily_quiz_releases_the_lock(client, db_session):
     token, student = _student(client, db_session, "quizpass@example.com")
     headers = _quiz_goal(client, token)
-    subject, _topic_row = _topic(db_session, student.id)
-    _log(db_session, student.id, "quiz", 10 * 60)
+    subject, topic_row = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 10 * 60, topic_id=topic_row.id)
 
     _attempt(db_session, student.id, subject.id, 40.0)  # failed check
     assert client.get("/study-lock/today", headers=headers).json()["should_lock"] is True
@@ -372,10 +373,7 @@ def test_daily_quiz_is_built_from_what_was_studied_today(client, db_session, mon
     token, student = _student(client, db_session, "quizbuild@example.com")
     headers = _quiz_goal(client, token)
     _subject, topic = _topic(db_session, student.id)
-    _log(db_session, student.id, "book", 10 * 60)
-    event = db_session.query(StudySessionEvent).order_by(StudySessionEvent.id.desc()).first()
-    event.topic_id = topic.id
-    db_session.commit()
+    _log(db_session, student.id, "book", 10 * 60, topic_id=topic.id)
 
     seen = {}
 
@@ -385,7 +383,7 @@ def test_daily_quiz_is_built_from_what_was_studied_today(client, db_session, mon
             return _json.dumps({"questions": [
                 {"text": f"Q{i}", "type": "mcq", "options": ["a", "b", "c", "d"], "correct_answer": "a",
                  "tolerance": None, "difficulty": d}
-                for i, d in enumerate(["easy", "easy", "medium", "medium", "hard"])
+                for i, d in enumerate(["medium"] * 4 + ["hard"] * 8)
             ]})
 
     monkeypatch.setattr("app.services.llm_service.get_llm_service", lambda: StubLLM())
@@ -399,6 +397,8 @@ def test_daily_quiz_is_built_from_what_was_studied_today(client, db_session, mon
     assert client.get(f"/quizzes/{body['quiz_id']}", headers=headers).status_code == 200
     assert "north pole and a south pole" in seen["prompt"]
     assert "Class 6" in seen["context"]
+    # A paper, not a quick check.
+    assert "TEST PAPER" in seen["prompt"]
 
 
 def test_daily_quiz_needs_a_chapter_studied_today(client, db_session):
@@ -454,3 +454,146 @@ def test_web_signup_has_no_lock(client, db_session):
     token, _student_row = _student(client, db_session, "webkid@example.com")
     goal = client.get("/study-lock/goal", headers={"Authorization": f"Bearer {token}"}).json()
     assert goal["enforced"] is False
+
+
+# ---------------- new chapters, revision and daily ceilings ----------------
+
+def _chapter(db_session, subject, title, order, grade=None):
+    topic = SyllabusTopic(subject_id=subject.id, title=title, order=order, content=f"{title} text.")
+    db_session.add(topic)
+    db_session.commit()
+    return topic
+
+
+def _today(client, headers):
+    return client.get("/study-lock/today", headers=headers).json()
+
+
+def test_revising_a_chapter_from_an_earlier_day_counts_half(client, db_session):
+    token, student = _student(client, db_session, "revise@example.com")
+    headers = _quiz_goal(client, token)
+    _subject, topic = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 20 * 60, when=datetime.now(timezone.utc) - timedelta(days=1), topic_id=topic.id)
+    _log(db_session, student.id, "book", 10 * 60, topic_id=topic.id)
+    state = _today(client, headers)
+    assert state["credited_seconds"] == 5 * 60
+    assert state["revision_seconds"] == 5 * 60
+
+
+def test_a_chat_kept_open_earns_at_most_fifteen_minutes_a_day(client, db_session):
+    token, student = _student(client, db_session, "chatty@example.com")
+    headers = _quiz_goal(client, token)
+    for _ in range(240):  # two hours, reported every 30 seconds
+        _log(db_session, student.id, "mentor", 30)
+    state = _today(client, headers)
+    assert state["credited_seconds"] == 15 * 60
+    assert state["daily_caps"]["mentor"] == {"used": 15 * 60, "cap": 15 * 60}
+
+
+def test_a_day_of_only_revision_does_not_finish_while_new_chapters_remain(client, db_session):
+    token, student = _student(client, db_session, "norevise@example.com")
+    headers = _quiz_goal(client, token)  # 10 minutes a day
+    subject, old = _topic(db_session, student.id)
+    new = _chapter(db_session, subject, "Light", 2)
+    _log(db_session, student.id, "book", 5 * 60, when=datetime.now(timezone.utc) - timedelta(days=1), topic_id=old.id)
+    _log(db_session, student.id, "book", 40 * 60, topic_id=old.id)  # 20 credited minutes of revision
+    state = _today(client, headers)
+    assert state["credited_seconds"] >= 10 * 60
+    assert state["phase"] == "study"
+    assert state["new_topic_required_seconds"] == 10 * 60
+
+    _log(db_session, student.id, "book", 10 * 60, topic_id=new.id)
+    state = _today(client, headers)
+    assert state["new_topic_seconds"] == 10 * 60
+    assert state["phase"] == "quiz"
+
+
+def test_the_new_chapter_rule_is_waived_once_every_chapter_is_started(client, db_session):
+    token, student = _student(client, db_session, "allstarted@example.com")
+    headers = _quiz_goal(client, token)
+    _subject, topic = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 5 * 60, when=datetime.now(timezone.utc) - timedelta(days=1), topic_id=topic.id)
+    _log(db_session, student.id, "book", 20 * 60, topic_id=topic.id)
+    state = _today(client, headers)
+    assert state["new_topic_required_seconds"] == 0
+    assert state["phase"] == "quiz"
+
+
+def test_books_from_an_earlier_class_count_as_revision(client, db_session):
+    from app.models.enrollment import StudentEnrollment
+
+    token, student = _student(client, db_session, "movedup@example.com")
+    headers = _quiz_goal(client, token)
+    db_session.query(StudentEnrollment).filter(StudentEnrollment.student_id == student.id).delete()
+    db_session.add(StudentEnrollment(student_id=student.id, education_level="school", grade=7,
+                                    academic_year="2027-28", active=True))
+    db_session.commit()
+    _subject, old_class_topic = _topic(db_session, student.id)  # a Class 6 book
+    _log(db_session, student.id, "book", 10 * 60, topic_id=old_class_topic.id)
+    assert _today(client, headers)["revision_seconds"] == 5 * 60
+
+
+def _stub_test_llm(monkeypatch):
+    class StubLLM:
+        def generate(self, prompt, context, temperature=None):
+            return _json.dumps({"questions": [
+                {"text": f"Q{i}", "type": "mcq", "options": ["a", "b", "c", "d"], "correct_answer": "a",
+                 "tolerance": None, "difficulty": "hard"} for i in range(12)
+            ]})
+
+    monkeypatch.setattr("app.services.llm_service.get_llm_service", lambda: StubLLM())
+
+
+def test_the_daily_test_is_set_only_on_new_chapters(client, db_session, monkeypatch):
+    token, student = _student(client, db_session, "testnew@example.com")
+    headers = _quiz_goal(client, token)
+    subject, old = _topic(db_session, student.id)
+    new = _chapter(db_session, subject, "Light", 2)
+    _log(db_session, student.id, "book", 5 * 60, when=datetime.now(timezone.utc) - timedelta(days=1), topic_id=old.id)
+    _log(db_session, student.id, "book", 30 * 60, topic_id=old.id)
+    _log(db_session, student.id, "book", 10 * 60, topic_id=new.id)
+    _stub_test_llm(monkeypatch)
+    response = client.post("/study-lock/quiz", headers=headers)
+    assert response.status_code == 201, response.text
+    assert response.json()["topics"] == ["Light"]
+
+
+def test_the_daily_test_cannot_be_handed_in_before_thirty_minutes(client, db_session, monkeypatch):
+    token, student = _student(client, db_session, "testtime@example.com")
+    headers = _quiz_goal(client, token)
+    _subject, topic = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 10 * 60, topic_id=topic.id)
+    _stub_test_llm(monkeypatch)
+    quiz_id = client.post("/study-lock/quiz", headers=headers).json()["quiz_id"]
+    body = client.get(f"/quizzes/{quiz_id}", headers=headers).json()
+    assert body["submit_opens_at"] is not None
+
+    early = client.post(f"/quizzes/{quiz_id}/attempts", headers=headers, json={"answers": []})
+    assert early.status_code == 409
+    assert "30 minutes" in early.json()["detail"]
+
+    quiz = db_session.get(Quiz, quiz_id)
+    quiz.created_at = datetime.now(timezone.utc) - timedelta(minutes=31)
+    db_session.commit()
+    late = client.post(f"/quizzes/{quiz_id}/attempts", headers=headers, json={"answers": []})
+    assert late.status_code == 201
+
+
+def test_a_test_with_answers_still_being_marked_does_not_unlock(client, db_session):
+    from app.models.question import Question
+    from app.models.response import QuestionResponse
+
+    token, student = _student(client, db_session, "testmarking@example.com")
+    headers = _quiz_goal(client, token)
+    subject, topic = _topic(db_session, student.id)
+    _log(db_session, student.id, "book", 10 * 60, topic_id=topic.id)
+    _attempt(db_session, student.id, subject.id, 100.0)
+    attempt = db_session.query(QuizAttempt).order_by(QuizAttempt.id.desc()).first()
+    question = Question(quiz_id=attempt.quiz_id, topic_id=topic.id, text="Explain.", type="short_answer",
+                        correct_answer="Because.", difficulty="hard")
+    db_session.add(question)
+    db_session.flush()
+    db_session.add(QuestionResponse(attempt_id=attempt.id, question_id=question.id, student_answer="x",
+                                    pending_review=True, awarded_fraction=None))
+    db_session.commit()
+    assert _today(client, headers)["quiz_passed"] is False

@@ -22,6 +22,14 @@ class StudyLockState(BaseModel):
     quiz_required: bool = False
     quiz_passed: bool = False
     quiz_pass_percent: int = 60
+    # Every day needs time on a chapter never studied before; revision counts half.
+    new_topic_seconds: int = 0
+    new_topic_required_seconds: int = 0
+    revision_seconds: int = 0
+    # Per-day ceilings, e.g. {"mentor": {"used": 300, "cap": 900}}.
+    daily_caps: dict[str, dict[str, int]] = {}
+    # The end-of-day test cannot be handed in sooner than this after it is set.
+    test_min_seconds: int = 0
     should_lock: bool
 
 

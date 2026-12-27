@@ -15,6 +15,9 @@ interface StudyLockBridge {
   verifyOverride?: (code: string) => Promise<{ ok: boolean; reason: string }>;
   setSessionActive?: (active: boolean) => void;
   releaseLock: (reason: string, code?: string) => void;
+  /** Older shells lack these two. */
+  isOverridden?: () => Promise<boolean>;
+  relock?: () => Promise<{ ok: boolean; message: string }>;
   onLockChange: (handler: (locked: boolean) => void) => void;
 }
 

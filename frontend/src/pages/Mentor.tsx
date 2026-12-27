@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useActivityCredit } from "../hooks/useActivityCredit";
+import { useRecentAction } from "../hooks/useRecentAction";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
@@ -12,9 +13,6 @@ export default function Mentor() {
   const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Working through a problem with the mentor counts as studying.
-  useActivityCredit({ active: true, type: "mentor", title: "AI Mentor session" });
 
   const { data, isLoading } = useQuery({ queryKey: ["mentor", "me"], queryFn: getMyConversation });
 
@@ -40,6 +38,11 @@ export default function Mentor() {
       }
     },
   });
+
+  // Working through a problem with the mentor counts as studying, but only for a few
+  // minutes after each message sent: an open chat window earns nothing by itself.
+  const chatting = useRecentAction(mutation.submittedAt, false);
+  useActivityCredit({ active: chatting && mutation.submittedAt > 0, type: "mentor", title: "AI Mentor session" });
 
   if (isLoading) return <div className="p-8 text-slate-500">Loading mentor chat...</div>;
 

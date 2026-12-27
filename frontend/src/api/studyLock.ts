@@ -14,6 +14,13 @@ export interface StudyLockState {
   quiz_required: boolean;
   quiz_passed: boolean;
   quiz_pass_percent: number;
+  /** Every day needs time on a chapter never studied before; revision counts half. */
+  new_topic_seconds?: number;
+  new_topic_required_seconds?: number;
+  revision_seconds?: number;
+  daily_caps?: Record<string, { used: number; cap: number }>;
+  /** The end-of-day test cannot be handed in sooner than this after it is set. */
+  test_min_seconds?: number;
   should_lock: boolean;
 }
 
@@ -68,7 +75,7 @@ export async function creditStudyTime(
   });
 }
 
-/** Generate today's check quiz. Passing it releases the lock. */
+/** Generate today's end-of-day test. Passing it releases the lock. */
 export async function createDailyQuiz(): Promise<{ quiz_id: number; topics: string[] }> {
   const { data } = await client.post<{ quiz_id: number; topics: string[] }>("/study-lock/quiz");
   return data;

@@ -1,12 +1,15 @@
 /**
- * The machine's AI keys: any number of Gemini and Groq keys, tried in order.
+ * The machine's keys: any number of Gemini and Groq keys, tried in order, and YouTube
+ * Data API keys for the Videos page.
  *
  * Free keys run out daily, so a parent can add several and the server moves on to the
  * next one when one is used up. Plain functions with no Electron dependency, so the
  * rules are unit-tested directly.
  */
 
-const PROVIDERS = ["gemini", "groq"];
+const PROVIDERS = ["gemini", "groq", "youtube"];
+/** The providers that answer AI requests (YouTube only searches videos). */
+const AI_PROVIDERS = ["gemini", "groq"];
 
 function clean(list) {
   const seen = new Set();
@@ -26,6 +29,7 @@ function keyLists(config = {}) {
   return {
     gemini: clean([...(config.geminiKeys || []), config.geminiKey]),
     groq: clean([...(config.groqKeys || []), config.groqKey]),
+    youtube: clean([...(config.youtubeKeys || []), config.youtubeKey]),
   };
 }
 
@@ -75,7 +79,9 @@ function keyEnvironment(config) {
     GEMINI_API_KEYS: lists.gemini.join(","),
     GROQ_API_KEY: "",
     GROQ_API_KEYS: lists.groq.join(","),
+    YOUTUBE_API_KEY: "",
+    YOUTUBE_API_KEYS: lists.youtube.join(","),
   };
 }
 
-module.exports = { keyLists, maskKey, publicKeys, applyEdits, keyEnvironment, PROVIDERS };
+module.exports = { keyLists, maskKey, publicKeys, applyEdits, keyEnvironment, PROVIDERS, AI_PROVIDERS };

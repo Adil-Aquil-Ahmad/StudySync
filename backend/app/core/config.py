@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     groq_api_keys: str = ""
 
     youtube_api_key: str = ""
+    # More YouTube Data API keys, comma separated, tried in turn when one's daily quota
+    # is used up (the desktop app passes the keys added in Settings this way).
+    youtube_api_keys: str = ""
 
     # Local, offline inference. When set, it is preferred over any cloud provider.
     local_llm_base_url: str = ""

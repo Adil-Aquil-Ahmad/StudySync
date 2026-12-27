@@ -4,6 +4,7 @@ import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { fetchBookFile, type ChapterPublic } from "../api/books";
 import { useActivityCredit } from "../hooks/useActivityCredit";
+import { useRecentAction } from "../hooks/useRecentAction";
 
 interface Props {
   bookId: number;
@@ -21,9 +22,11 @@ export default function ChapterReader({ bookId, chapter, onClose }: Props) {
   const [loading, setLoading] = useState(true);
 
   // Reading this chapter counts towards the daily goal, attributed to the chapter
-  // so the Study Sessions breakdown can show where the time went.
+  // so the Study Sessions breakdown can show where the time went. Each page turned
+  // keeps it counting for a few minutes: one page left open stops counting.
+  const reading = useRecentAction(page);
   useActivityCredit({
-    active: !loading && !error,
+    active: !loading && !error && reading,
     type: "book",
     title: chapter.number ? `Chapter ${chapter.number}: ${chapter.title}` : chapter.title,
     topicId: chapter.id,

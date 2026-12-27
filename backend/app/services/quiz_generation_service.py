@@ -23,6 +23,28 @@ def _difficulty_instructions(slots: list[str]) -> str:
     )
     return "\n".join(lines)
 
+DEFAULT_TYPE_MIX = """- About half "mcq" (multiple choice): include an "options" list of 4 plausible strings, and "correct_answer"
+  must be one of those strings, worded exactly as in "options".
+- Up to two "numerical": only where the chapter itself works with numbers (measurements, counts, readings,
+  simple calculations it teaches). "correct_answer" is that number as a string, and "tolerance" is the
+  acceptable margin of error (0 for an exact integer answer). If the chapter has no real numerical work,
+  write "mcq" questions instead - never invent a formula to make a numerical question.
+- A couple "short_answer": a question requiring a brief written explanation; set "correct_answer" to a
+  concise model answer (used as a reference, not exact-matched) and "tolerance" to null.
+"""
+
+# The end-of-day test: a short exam paper, mostly written answers, about 30-40 minutes.
+PAPER_TYPE_MIX = """This is an end-of-day TEST PAPER, not a quick quiz. It must be tough and take a student who
+studied properly at least 30 minutes to answer in full.
+- Section A, about a quarter of the questions, "mcq": each needs reasoning or applying the idea, not
+  recalling a word. Give an "options" list of 4 plausible strings; "correct_answer" is one of them verbatim.
+- Up to two "numerical", only where the chapter itself works with numbers; "tolerance" is the margin.
+- Everything else "short_answer", written like exam questions: explain why, compare, give reasons with
+  examples, apply the idea to a new situation, describe a process step by step. Each needs 3-6 sentences.
+  "correct_answer" is a full model answer listing every key point a marker should look for.
+- No question may be answerable from general knowledge alone: each must need this chapter.
+"""
+
 GENERATION_PROMPT = """You are writing a {count}-question quiz for {audience} studying the chapter below. Base every
 question strictly on this chapter - do not ask about unrelated material.
 
@@ -33,15 +55,7 @@ Level:
 {level_rules}
 
 Write exactly {count} questions with a mix of types and difficulties:
-- About half "mcq" (multiple choice): include an "options" list of 4 plausible strings, and "correct_answer"
-  must be one of those strings, worded exactly as in "options".
-- Up to two "numerical": only where the chapter itself works with numbers (measurements, counts, readings,
-  simple calculations it teaches). "correct_answer" is that number as a string, and "tolerance" is the
-  acceptable margin of error (0 for an exact integer answer). If the chapter has no real numerical work,
-  write "mcq" questions instead - never invent a formula to make a numerical question.
-- A couple "short_answer": a question requiring a brief written explanation; set "correct_answer" to a
-  concise model answer (used as a reference, not exact-matched) and "tolerance" to null.
-- Every "correct_answer" must be supported by the chapter text. Double-check any number you give.
+{type_mix}- Every "correct_answer" must be supported by the chapter text. Double-check any number you give.
 {difficulty_instructions}
 
 Return STRICT JSON only, no markdown fences, no commentary, matching exactly this shape:
@@ -93,6 +107,7 @@ def generate_quiz_questions(
     *,
     content: str | None = None,
     audience: str = "a student",
+    type_mix: str | None = None,
 ) -> GeneratedQuiz:
     from app.services.audience import level_rules
     from app.core.config import get_settings
@@ -113,6 +128,7 @@ def generate_quiz_questions(
             else ""
         ),
         difficulty_instructions=_difficulty_instructions(difficulty_slots) if difficulty_slots else DEFAULT_DIFFICULTY,
+        type_mix=type_mix or DEFAULT_TYPE_MIX,
     )
     raw = llm.generate(prompt, f"You are an experienced teacher writing a quiz for {audience}.")
     cleaned = _strip_code_fences(raw)

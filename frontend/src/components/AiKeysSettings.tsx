@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { KeyRound, Loader2, Plus, Trash2 } from "lucide-react";
 
-type Provider = "gemini" | "groq";
+type Provider = "gemini" | "groq" | "youtube";
+const PROVIDERS: Provider[] = ["gemini", "groq", "youtube"];
 
 interface MaskedKey {
   id: number;
@@ -11,6 +12,7 @@ interface MaskedKey {
 interface KeyList {
   gemini: MaskedKey[];
   groq: MaskedKey[];
+  youtube?: MaskedKey[];
   build: string;
 }
 
@@ -25,6 +27,7 @@ interface DesktopKeysBridge {
     pin: string;
     gemini: ({ keep: number } | { key: string })[];
     groq: ({ keep: number } | { key: string })[];
+    youtube: ({ keep: number } | { key: string })[];
   }) => Promise<{ ok: boolean; message: string }>;
 }
 
@@ -37,6 +40,11 @@ declare global {
 const LABELS: Record<Provider, { name: string; help: string; placeholder: string }> = {
   gemini: { name: "Google Gemini", help: "aistudio.google.com/apikey", placeholder: "Paste a Gemini API key" },
   groq: { name: "Groq", help: "console.groq.com/keys", placeholder: "Paste a Groq API key" },
+  youtube: {
+    name: "YouTube (for Videos)",
+    help: "console.cloud.google.com → enable \u201cYouTube Data API v3\u201d → Credentials → API key",
+    placeholder: "Paste a YouTube Data API key",
+  },
 };
 
 let nextUid = 1;
@@ -59,6 +67,7 @@ export default function AiKeysSettings() {
       setEntries({
         gemini: list.gemini.map((k) => ({ kind: "saved", id: k.id, masked: k.masked })),
         groq: list.groq.map((k) => ({ kind: "saved", id: k.id, masked: k.masked })),
+        youtube: (list.youtube ?? []).map((k) => ({ kind: "saved", id: k.id, masked: k.masked })),
       }),
     );
   }, [bridge]);
@@ -87,7 +96,12 @@ export default function AiKeysSettings() {
         .map((e) => (e.kind === "saved" ? { keep: e.id } : { key: e.key.trim() }))
         .filter((e) => !("key" in e) || e.key);
     try {
-      const result = await bridge.save({ pin, gemini: payloadFor("gemini"), groq: payloadFor("groq") });
+      const result = await bridge.save({
+        pin,
+        gemini: payloadFor("gemini"),
+        groq: payloadFor("groq"),
+        youtube: payloadFor("youtube"),
+      });
       setMessage({ ok: result.ok, text: result.message });
       if (result.ok) setPin("");
     } finally {
@@ -102,10 +116,10 @@ export default function AiKeysSettings() {
           <KeyRound className="h-5 w-5 text-indigo-600" />
         </div>
         <div>
-          <p className="font-semibold text-slate-900">AI keys</p>
+          <p className="font-semibold text-slate-900">AI and YouTube keys</p>
           <p className="text-sm text-slate-500">
-            Free keys run out each day. Add several: StudySync moves to the next one, and if every key is used up,
-            quizzes come from the question bank.
+            Free keys run out each day. Add several: StudySync moves to the next one, and if every AI key is used up,
+            quizzes come from the question bank. The Videos page needs a YouTube key.
           </p>
         </div>
       </div>
@@ -114,7 +128,7 @@ export default function AiKeysSettings() {
         <p className="mt-4 text-sm text-slate-500">Loading…</p>
       ) : (
         <div className="mt-4 space-y-5">
-          {(["gemini", "groq"] as Provider[]).map((provider) => (
+          {PROVIDERS.map((provider) => (
             <div key={provider}>
               <div className="mb-2 flex items-center justify-between">
                 <p className="text-sm font-semibold text-slate-800">

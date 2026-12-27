@@ -5,6 +5,7 @@ import { GraduationCap, Loader2, Send, Upload } from "lucide-react";
 import Markdown from "../components/Markdown";
 import { PDF_ASSET_OPTIONS } from "../pdfSetup";
 import { useActivityCredit } from "../hooks/useActivityCredit";
+import { useRecentAction } from "../hooks/useRecentAction";
 import { getDocument, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
 import {
@@ -35,8 +36,10 @@ export default function StudyMode() {
   const [explainError, setExplainError] = useState<string | null>(null);
 
   // Reading an uploaded document is study time too; without this it lands in idle.
+  // Counts for a few minutes after each page turned or passage explained.
+  const reading = useRecentAction(`${pageNumber}:${conversation.length}`);
   useActivityCredit({
-    active: pdfDoc !== null,
+    active: pdfDoc !== null && reading,
     type: "pdf",
     title: document?.filename ?? "Study document",
   });

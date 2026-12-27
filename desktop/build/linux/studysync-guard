@@ -1,7 +1,7 @@
 #!/bin/bash
 # StudySync guard - a system service (studysync-guard.service), run by root.
 #
-# Every minute, for each student account named in /etc/studysync/lock.json that has
+# Every 15 seconds, for each student account named in /etc/studysync/lock.json that has
 # an active desktop session, it starts StudySync in that session if StudySync is not
 # running. Being a root service, the student cannot stop it, switch it off in Startup
 # Applications, or kill it. StudySync itself decides whether to show: launched with
@@ -18,6 +18,9 @@ for name in json.load(open(sys.argv[1])).get("students", []):
         print(name)' "$LOCK" 2>/dev/null
 }
 
+# Lines below go to the journal: journalctl -u studysync-guard -b
+echo "guard started; students: $(students | tr '\n' ' ')"
+
 while true; do
   for user in $(students); do
     uid=$(id -u "$user" 2>/dev/null) || continue
@@ -29,12 +32,13 @@ while true; do
       # Matches the app and its helper processes, not the bundled server.
       pgrep -u "$uid" -f "^$APP( |\$)" >/dev/null 2>&1 && continue
       display=$(sed -n 's/^Display=//p' <<<"$props")
+      echo "starting StudySync for $user (session $session, display ${display:-:0})"
       home=$(getent passwd "$user" | cut -d: -f6)
       setsid runuser -u "$user" -- env HOME="$home" DISPLAY="${display:-:0}" \
         XAUTHORITY="$home/.Xauthority" XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-        "$APP" --watchdog </dev/null >/dev/null 2>&1 &
+        "$APP" --watchdog </dev/null >>"/var/log/studysync-guard-$user.log" 2>&1 &
     done
   done
-  sleep 60
+  sleep 15
 done

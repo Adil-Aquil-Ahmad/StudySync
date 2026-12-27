@@ -20,6 +20,8 @@ export interface QuizPublic {
   difficulty_band?: "baseline" | "eased" | "slightly_eased" | "hold" | "raised" | null;
   target_mix?: { easy: number; medium: number; hard: number } | null;
   difficulty_reason?: string | null;
+  /** The end-of-day test cannot be handed in before this time. */
+  submit_opens_at?: string | null;
 }
 
 export interface QuizListItem {

@@ -24,3 +24,15 @@ class Quiz(Base):
     )
 
     questions: Mapped[list["Question"]] = relationship(back_populates="quiz", order_by="Question.id")
+
+    @property
+    def submit_opens_at(self) -> datetime | None:
+        """The end-of-day test cannot be handed in until this time (UTC)."""
+        from datetime import timedelta, timezone
+
+        from app.services.study_credit_service import DAILY_QUIZ_TYPE, DAILY_TEST_MIN_SECONDS
+
+        if self.type != DAILY_QUIZ_TYPE or self.created_at is None:
+            return None
+        created = self.created_at if self.created_at.tzinfo else self.created_at.replace(tzinfo=timezone.utc)
+        return created + timedelta(seconds=DAILY_TEST_MIN_SECONDS)

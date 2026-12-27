@@ -31,7 +31,7 @@ function VideoSearch() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [matchedTopicId, setMatchedTopicId] = useState<number | undefined>(undefined);
   const { logActivity } = useStudySession();
-  const activeVideoRef = useRef<{ videoId: string; title: string; startedAt: number } | null>(null);
+  const activeVideoRef = useRef<{ videoId: string; title: string; startedAt: number; topicId?: number } | null>(null);
 
   const { data: syllabus } = useQuery({ queryKey: ["syllabus", "me"], queryFn: getMySyllabus });
   const topics = flattenTopics(syllabus);
@@ -73,16 +73,18 @@ function VideoSearch() {
     if (activeVideoId && response) {
       const video = response.results.find((v) => v.video_id === activeVideoId);
       if (video) {
-        activeVideoRef.current = { videoId: activeVideoId, title: video.title, startedAt: Date.now() };
+        activeVideoRef.current = { videoId: activeVideoId, title: video.title, startedAt: Date.now(), topicId: matchedTopicId };
       }
     }
     return () => {
       if (activeVideoRef.current) {
-        const { videoId, title, startedAt } = activeVideoRef.current;
+        const { videoId, title, startedAt, topicId } = activeVideoRef.current;
         logActivity({
           type: "video",
           title,
           reference_id: videoId,
+          // A video on a chapter counts as new study or revision of that chapter.
+          topic_id: topicId ?? null,
           duration_seconds: Math.round((Date.now() - startedAt) / 1000),
         });
         activeVideoRef.current = null;

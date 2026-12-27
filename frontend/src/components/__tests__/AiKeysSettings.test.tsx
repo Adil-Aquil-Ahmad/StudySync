@@ -41,7 +41,7 @@ describe("AiKeysSettings", () => {
     fireEvent.click(saveButton);
 
     await waitFor(() =>
-      expect(save).toHaveBeenCalledWith({ pin: "1234", gemini: [{ keep: 0 }, { key: "AIzaNEWKEY12345" }], groq: [] }),
+      expect(save).toHaveBeenCalledWith({ pin: "1234", gemini: [{ keep: 0 }, { key: "AIzaNEWKEY12345" }], groq: [], youtube: [] }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Restarting");
   });

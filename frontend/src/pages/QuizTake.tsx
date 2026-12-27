@@ -16,6 +16,11 @@ export default function QuizTake() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [pendingPrompts, setPendingPrompts] = useState<TopicCompletionPrompt[]>([]);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const { data: quiz, isLoading, isError } = useQuery({
     queryKey: ["quiz", id],
@@ -71,6 +76,10 @@ export default function QuizTake() {
     }
   }, [polledAttempt]);
 
+  const opensAt = quiz?.submit_opens_at ? new Date(quiz.submit_opens_at).getTime() : null;
+  const secondsLeft = opensAt ? Math.max(0, Math.ceil((opensAt - now) / 1000)) : 0;
+  const clock = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`;
+
   if (isLoading) return <div className="p-8 text-slate-500">Loading quiz...</div>;
   if (isError || !quiz) return <div className="p-8 text-red-600">Could not load quiz.</div>;
 
@@ -125,6 +134,18 @@ export default function QuizTake() {
   return (
     <div className="mx-auto max-w-2xl p-8">
       <h1 className="mb-4 text-2xl font-bold text-slate-900">{quiz.title}</h1>
+      {opensAt && (
+        <div className="-mt-2 mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Today&apos;s test is a short paper. Write full answers: explain, give reasons and examples.{" "}
+          {secondsLeft > 0 ? (
+            <>
+              You can hand it in after <b>{clock}</b>.
+            </>
+          ) : (
+            "You can hand it in now."
+          )}
+        </div>
+      )}
       {quiz.difficulty_reason && (
         <div className="-mt-2 mb-4 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
           <p>{quiz.difficulty_reason}</p>
@@ -162,6 +183,16 @@ export default function QuizTake() {
                 ))}
               </div>
             ) : (
+              q.type === "short_answer" ? (
+              <textarea
+                id={`q-${q.id}`}
+                name={`q-${q.id}`}
+                rows={opensAt ? 5 : 2}
+                className="w-full rounded-lg border border-slate-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                value={answers[q.id] ?? ""}
+                onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+              />
+              ) : (
               <input
                 id={`q-${q.id}`}
                 name={`q-${q.id}`}
@@ -170,15 +201,16 @@ export default function QuizTake() {
                 value={answers[q.id] ?? ""}
                 onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
               />
+              )
             )}
           </div>
         ))}
         <button
           type="submit"
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || secondsLeft > 0}
         >
-          {mutation.isPending ? "Submitting..." : "Submit"}
+          {mutation.isPending ? "Submitting..." : secondsLeft > 0 ? `Hand in after ${clock}` : "Submit"}
         </button>
       </form>
     </div>

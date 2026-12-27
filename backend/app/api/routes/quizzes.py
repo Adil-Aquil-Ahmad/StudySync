@@ -260,6 +260,16 @@ def submit_attempt(
     if quiz is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found")
 
+    # The end-of-day test is a paper: handing it in after two minutes means it was not
+    # attempted, so the server refuses it until the minimum time has passed.
+    opens_at = quiz.submit_opens_at
+    if opens_at is not None and datetime.now(timezone.utc) < opens_at:
+        left = int((opens_at - datetime.now(timezone.utc)).total_seconds() // 60) + 1
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This test needs at least 30 minutes. You can hand it in in {left} minute{'s' if left != 1 else ''}.",
+        )
+
     answers_by_question_id = {a.question_id: a for a in payload.answers}
     attempt = QuizAttempt(student_id=current.id, quiz_id=quiz_id)
     db.add(attempt)

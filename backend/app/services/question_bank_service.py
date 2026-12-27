@@ -750,7 +750,12 @@ def _markable(question: BankQuestion) -> bool:
 
 
 def backup_quiz(
-    db: Session, topics: list, count: int, materials: dict[int, str] | None = None, seed: int | None = None
+    db: Session,
+    topics: list,
+    count: int,
+    materials: dict[int, str] | None = None,
+    seed: int | None = None,
+    prefer_written: bool = False,
 ) -> GeneratedQuiz:
     """A quiz with no AI: answered bank questions first, then fill-in-the-blanks from
     the chapters' own text. Everything in it can be marked offline."""
@@ -761,8 +766,13 @@ def backup_quiz(
     # answers make up at most half, the rest are fill-in-the-blanks.
     bank.sort(key=lambda q: q.type != "mcq")
     choices = [q for q in bank if q.type == "mcq"]
-    written = [q for q in bank if q.type != "mcq"][: max(1, count // 2)]
-    picked = (choices + written)[: max(1, count - count // 3)]
+    if prefer_written:
+        # The end-of-day test: written answers first, longest (most marks) first.
+        written = sorted((q for q in bank if q.type != "mcq"), key=lambda q: -(q.marks or 1))
+        picked = (written[: count - count // 4] + choices)[:count]
+    else:
+        written = [q for q in bank if q.type != "mcq"][: max(1, count // 2)]
+        picked = (choices + written)[: max(1, count - count // 3)]
 
     chosen: list[GeneratedQuestion] = []
     for q in picked:

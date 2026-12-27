@@ -22,20 +22,49 @@ def extract_video_id(url_or_id: str) -> str:
     raise ValueError("Could not extract a YouTube video ID from that input.")
 
 
-def fetch_video_metadata(video_id: str) -> dict:
-    settings = get_settings()
-    if not settings.youtube_api_key:
-        raise RuntimeError(
-            "YOUTUBE_API_KEY is not configured. Set it in backend/.env to enable video checks."
-        )
+NO_KEY_MESSAGE = (
+    "No YouTube key is set up yet. Add a YouTube Data API key in Settings \u2192 Keys "
+    "(on the web version: YOUTUBE_API_KEY in backend/.env)."
+)
 
-    response = httpx.get(
-        "https://www.googleapis.com/youtube/v3/videos",
-        params={"part": "snippet", "id": video_id, "key": settings.youtube_api_key},
-        timeout=10.0,
-    )
-    response.raise_for_status()
-    data = response.json()
+
+def youtube_keys() -> list[str]:
+    """Every configured YouTube key, in order, without duplicates."""
+    settings = get_settings()
+    keys: list[str] = []
+    for raw in [settings.youtube_api_key, *settings.youtube_api_keys.split(",")]:
+        key = raw.strip()
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _youtube_get(path: str, params: dict) -> dict:
+    """GET a YouTube Data API endpoint, moving to the next key when one is used up or
+    refused, so one exhausted free key does not stop the Videos page."""
+    keys = youtube_keys()
+    if not keys:
+        raise RuntimeError(NO_KEY_MESSAGE)
+    last: httpx.HTTPStatusError | None = None
+    for key in keys:
+        response = httpx.get(f"https://www.googleapis.com/youtube/v3/{path}", params={**params, "key": key}, timeout=10.0)
+        if response.status_code in (400, 403, 429):
+            last = httpx.HTTPStatusError(f"YouTube refused the request ({response.status_code})", request=response.request, response=response)
+            continue
+        response.raise_for_status()
+        return response.json()
+    reason = ""
+    try:
+        reason = last.response.json()["error"]["errors"][0]["reason"]  # type: ignore[union-attr]
+    except Exception:
+        pass
+    if reason in ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"):
+        raise RuntimeError("Every YouTube key has used up today's free limit. Try again tomorrow or add another key in Settings.")
+    raise RuntimeError("YouTube refused the key. Check the YouTube key in Settings \u2192 Keys was copied in full and has the YouTube Data API v3 enabled.")
+
+
+def fetch_video_metadata(video_id: str) -> dict:
+    data = _youtube_get("videos", {"part": "snippet", "id": video_id})
     items = data.get("items", [])
     if not items:
         raise ValueError("No video found for that ID/URL. It may be private, deleted, or invalid.")
@@ -89,25 +118,12 @@ Return STRICT JSON only, no markdown fences, no commentary:
 
 
 def search_videos(query: str, max_results: int = 12) -> list[dict]:
-    settings = get_settings()
-    if not settings.youtube_api_key:
-        raise RuntimeError(
-            "YOUTUBE_API_KEY is not configured. Set it in backend/.env to enable video search."
-        )
-
-    response = httpx.get(
-        "https://www.googleapis.com/youtube/v3/search",
-        params={
-            "part": "snippet",
-            "type": "video",
-            "q": query,
-            "maxResults": max_results,
-            "key": settings.youtube_api_key,
-        },
-        timeout=10.0,
+    data = _youtube_get(
+        "search",
+        # Embeddable only: a video that refuses to play inside StudySync is no use.
+        {"part": "snippet", "type": "video", "videoEmbeddable": "true", "safeSearch": "strict",
+         "q": query, "maxResults": max_results},
     )
-    response.raise_for_status()
-    data = response.json()
 
     results = []
     for item in data.get("items", []):

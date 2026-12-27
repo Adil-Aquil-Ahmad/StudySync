@@ -212,6 +212,8 @@ def test_classify_topic_query_raises_on_non_boolean_relevant_value():
 
 def test_search_videos_parses_items_into_flat_results(monkeypatch):
     class FakeResponse:
+        status_code = 200
+
         def raise_for_status(self):
             pass
 
@@ -221,7 +223,7 @@ def test_search_videos_parses_items_into_flat_results(monkeypatch):
     monkeypatch.setattr("app.services.youtube_service.httpx.get", lambda *a, **k: FakeResponse())
     monkeypatch.setattr(
         "app.services.youtube_service.get_settings",
-        lambda: type("S", (), {"youtube_api_key": "fake-key"})(),
+        lambda: type("S", (), {"youtube_api_key": "fake-key", "youtube_api_keys": ""})(),
     )
 
     results = search_videos("deadlocks")
@@ -238,9 +240,55 @@ def test_search_videos_parses_items_into_flat_results(monkeypatch):
 def test_search_videos_raises_when_api_key_missing(monkeypatch):
     monkeypatch.setattr(
         "app.services.youtube_service.get_settings",
-        lambda: type("S", (), {"youtube_api_key": ""})(),
+        lambda: type("S", (), {"youtube_api_key": "", "youtube_api_keys": ""})(),
     )
-    with pytest.raises(RuntimeError, match="YOUTUBE_API_KEY"):
+    with pytest.raises(RuntimeError, match="No YouTube key"):
+        search_videos("deadlocks")
+
+
+def test_search_moves_to_the_next_key_when_one_is_used_up(monkeypatch):
+    used = []
+
+    class Response:
+        def __init__(self, status):
+            self.status_code = status
+            self.request = None
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            if self.status_code == 403:
+                return {"error": {"errors": [{"reason": "quotaExceeded"}]}}
+            return SAMPLE_SEARCH_RESPONSE
+
+    def fake_get(url, params, timeout):
+        used.append(params["key"])
+        return Response(403 if params["key"] == "spent" else 200)
+
+    monkeypatch.setattr("app.services.youtube_service.httpx.get", fake_get)
+    monkeypatch.setattr(
+        "app.services.youtube_service.get_settings",
+        lambda: type("S", (), {"youtube_api_key": "", "youtube_api_keys": "spent, fresh"})(),
+    )
+    assert len(search_videos("deadlocks")) == 2
+    assert used == ["spent", "fresh"]
+
+
+def test_search_says_when_every_key_is_used_up(monkeypatch):
+    class Spent:
+        status_code = 403
+        request = None
+
+        def json(self):
+            return {"error": {"errors": [{"reason": "quotaExceeded"}]}}
+
+    monkeypatch.setattr("app.services.youtube_service.httpx.get", lambda *a, **k: Spent())
+    monkeypatch.setattr(
+        "app.services.youtube_service.get_settings",
+        lambda: type("S", (), {"youtube_api_key": "a", "youtube_api_keys": "b"})(),
+    )
+    with pytest.raises(RuntimeError, match="free limit"):
         search_videos("deadlocks")
 
 
