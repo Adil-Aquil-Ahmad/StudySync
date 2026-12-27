@@ -56,7 +56,9 @@
         "to": "linux",
         "filter": [
           "studysync-guard",
-          "studysync-guard.desktop",
+          "studysync-guard.service",
+          "studysync-lockctl",
+          "org.studysync.lockctl.policy",
           "strict-mode.sh"
         ]
       }
@@ -82,6 +84,8 @@
         "libxss1",
         "libxtst6",
         "xdg-utils",
+        "pkexec | policykit-1",
+        "python3",
         "libatspi2.0-0",
         "libuuid1",
         "libsecret-1-0",

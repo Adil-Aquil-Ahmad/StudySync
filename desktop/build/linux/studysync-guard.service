@@ -1,0 +1,11 @@
+[Unit]
+Description=StudySync study lock guard
+After=systemd-logind.service display-manager.service
+
+[Service]
+ExecStart=/opt/StudySync/resources/linux/studysync-guard
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target

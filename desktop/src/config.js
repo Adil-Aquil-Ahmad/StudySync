@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { app, safeStorage } = require("electron");
+const systemLock = require("./systemlock");
 
 /**
  * The machine's StudySync settings, kept in the user's app-data folder - never in the
@@ -37,7 +38,9 @@ function load() {
   try {
     stored = JSON.parse(fs.readFileSync(FILE(), "utf8"));
   } catch {
-    return { setupDone: false };
+    // No settings of their own (new account, or the folder was deleted): a student
+    // account on a locked Linux machine is still locked.
+    return systemLock.apply({ setupDone: false });
   }
   const config = { ...stored };
   for (const field of SECRET_FIELDS) config[field] = decrypt(stored[field]);
@@ -51,11 +54,11 @@ function load() {
   config.groqKeys = lists.groq;
   delete config.geminiKey;
   delete config.groqKey;
-  return config;
+  return systemLock.apply(config);
 }
 
 function save(config) {
-  const stored = { ...config };
+  const stored = systemLock.strip({ ...config });
   for (const field of SECRET_FIELDS) {
     if (config[field]) stored[field] = encrypt(config[field]);
     else delete stored[field];

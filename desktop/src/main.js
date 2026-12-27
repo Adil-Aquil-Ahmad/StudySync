@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const { verifyOverrideCode } = require("./override");
 const machineConfig = require("./config");
+const systemLock = require("./systemlock");
 const { startServer, stopServer, callServer } = require("./server");
 const aiKeys = require("./keys");
 const contentPacks = require("./packs");
@@ -206,8 +207,15 @@ function overriddenToday() {
   return config.overrideDay === today();
 }
 
-function rememberOverride() {
+function rememberOverride(code) {
   config = { ...config, overrideDay: today() };
+  if (config.systemLock) {
+    // The override is kept by the root helper, which checks the PIN again; the
+    // student's own settings file cannot end the lock.
+    systemLock.run("override", { pin: String(code ?? "") })
+      .then((result) => { if (!result.ok) process.stdout.write(`[lock] override not saved: ${result.message}\n`); });
+    return;
+  }
   if (config.setupDone) machineConfig.save(config);
 }
 
@@ -308,9 +316,9 @@ ipcMain.handle("lock:verify-override", (_event, code) => {
   return { ok: false, reason: "Incorrect override code." };
 });
 
-ipcMain.on("lock:release", (_event, _reason) => {
+ipcMain.on("lock:release", (_event, _reason, code) => {
   // The page sends this only after a verified parent PIN (server or offline).
-  rememberOverride();
+  rememberOverride(code);
   // Clear both reasons: releasing only one would let the next poll re-lock instantly.
   remoteShouldLock = false;
   sessionActive = false;
@@ -449,6 +457,12 @@ async function offerContentPacks(url) {
 }
 
 async function boot() {
+  if (!config.jwtSecret) {
+    // Settings folder deleted on a locked Linux machine: the lock comes from the system,
+    // the rest starts fresh.
+    config = { ...config, jwtSecret: crypto.randomBytes(32).toString("hex") };
+    machineConfig.save(config);
+  }
   try {
     const url = await startLocalServer();
     createWindow(url);
@@ -511,6 +525,12 @@ async function checkKey(provider, key) {
 }
 
 ipcMain.handle("setup:finish", async (_event, payload) => {
+  if (systemLock.available()) {
+    // Linux: the lock is saved system-wide, where the student cannot reset it. If this
+    // computer already has a lock, the PIN must be that parent PIN.
+    const saved = await systemLock.run("set", { pin: String(payload.pin || ""), minutes: payload.minutes });
+    if (!saved.ok) return { ok: false, message: saved.message };
+  }
   const next = {
     setupDone: true,
     build: payload.build === "nemotron" ? "nemotron" : "lite",
@@ -521,7 +541,7 @@ ipcMain.handle("setup:finish", async (_event, payload) => {
     jwtSecret: crypto.randomBytes(32).toString("hex"),
   };
   machineConfig.save(next);
-  config = next;
+  config = machineConfig.load();
   try {
     const url = await startLocalServer();
     createWindow(url);

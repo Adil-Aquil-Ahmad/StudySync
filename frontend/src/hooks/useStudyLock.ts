@@ -14,7 +14,7 @@ interface StudyLockBridge {
   onOverrideBlocked?: (handler: (msRemaining: number) => void) => void;
   verifyOverride?: (code: string) => Promise<{ ok: boolean; reason: string }>;
   setSessionActive?: (active: boolean) => void;
-  releaseLock: (reason: string) => void;
+  releaseLock: (reason: string, code?: string) => void;
   onLockChange: (handler: (locked: boolean) => void) => void;
 }
 

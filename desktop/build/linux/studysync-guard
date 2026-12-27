@@ -1,17 +1,40 @@
-#!/bin/sh
-# StudySync guard - started at every sign-in from /etc/xdg/autostart.
+#!/bin/bash
+# StudySync guard - a system service (studysync-guard.service), run by root.
 #
-# Runs inside the desktop session (so it can open windows) and reopens StudySync
-# within a minute whenever it is not running. StudySync itself decides whether to
-# show: launched with --watchdog it quits straight away if today's study is done,
-# the lock is off, or a parent PIN unlocked the day.
+# Every minute, for each student account named in /etc/studysync/lock.json that has
+# an active desktop session, it starts StudySync in that session if StudySync is not
+# running. Being a root service, the student cannot stop it, switch it off in Startup
+# Applications, or kill it. StudySync itself decides whether to show: launched with
+# --watchdog it quits straight away if today's study is done or a parent PIN ended
+# the day.
 APP=/opt/StudySync/studysync
+LOCK=/etc/studysync/lock.json
 
-sleep 15  # let the desktop finish starting
+students() {
+  [ -f "$LOCK" ] || return 0
+  python3 -I -c 'import json, sys
+for name in json.load(open(sys.argv[1])).get("students", []):
+    if name.replace("-", "").replace("_", "").replace(".", "").isalnum():
+        print(name)' "$LOCK" 2>/dev/null
+}
+
 while true; do
-  # Matches the app and its helper processes, not this script or the bundled server.
-  if ! pgrep -u "$(id -u)" -f "^$APP( |$)" >/dev/null 2>&1; then
-    "$APP" --watchdog >/dev/null 2>&1 &
-  fi
+  for user in $(students); do
+    uid=$(id -u "$user" 2>/dev/null) || continue
+    for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$user" '$3 == u { print $1 }'); do
+      props=$(loginctl show-session "$session" -p Active -p Type -p Display -p Remote 2>/dev/null)
+      grep -qx 'Active=yes' <<<"$props" || continue
+      grep -qx 'Remote=no' <<<"$props" || continue
+      grep -qE '^Type=(x11|wayland)$' <<<"$props" || continue
+      # Matches the app and its helper processes, not the bundled server.
+      pgrep -u "$uid" -f "^$APP( |\$)" >/dev/null 2>&1 && continue
+      display=$(sed -n 's/^Display=//p' <<<"$props")
+      home=$(getent passwd "$user" | cut -d: -f6)
+      setsid runuser -u "$user" -- env HOME="$home" DISPLAY="${display:-:0}" \
+        XAUTHORITY="$home/.Xauthority" XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        "$APP" --watchdog </dev/null >/dev/null 2>&1 &
+    done
+  done
   sleep 60
 done

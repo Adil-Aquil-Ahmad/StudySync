@@ -1,0 +1,136 @@
+#!/usr/bin/python3 -I
+"""StudySync lock control: the one place that can change the study lock on Linux.
+
+The lock lives in /etc/studysync/lock.json (owned by root, readable by everyone), so a
+student cannot reset it by deleting their own settings folder. The desktop app calls
+this helper through pkexec; a polkit rule lets the person at the computer run it
+without an administrator password, because the helper does its own check: it only
+changes anything when given the right parent PIN.
+
+  set       {"pin", "minutes", "newPin"?}  first setup, or a change by the parent
+  override  {"pin"}                        parent PIN ends today's lock early
+
+The JSON payload arrives on stdin and the answer is JSON on stdout.
+"""
+import datetime
+import hashlib
+import hmac
+import json
+import os
+import pwd
+import secrets
+import sys
+import time
+
+ROOT = os.geteuid() == 0
+# Paths can be moved only when not running as root, for tests.
+LOCK_DIR = "/etc/studysync" if ROOT else os.environ.get("STUDYSYNC_LOCK_DIR", "/etc/studysync")
+STATE_DIR = "/var/lib/studysync" if ROOT else os.environ.get("STUDYSYNC_STATE_DIR", "/var/lib/studysync")
+LOCK = os.path.join(LOCK_DIR, "lock.json")
+OVERRIDE = os.path.join(STATE_DIR, "override.json")
+
+
+def answer(ok, message, code=0):
+    print(json.dumps({"ok": ok, "message": message}))
+    sys.exit(code)
+
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+# Same format as the desktop app (Node's crypto.scryptSync defaults: N=16384, r=8, p=1).
+def hash_pin(pin):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(pin.encode(), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt:{salt.hex()}:{digest.hex()}"
+
+
+def verify_pin(pin, stored):
+    try:
+        _, salt_hex, hash_hex = stored.split(":")
+        expected = bytes.fromhex(hash_hex)
+        actual = hashlib.scrypt(pin.encode(), salt=bytes.fromhex(salt_hex), n=16384, r=8, p=1, dklen=len(expected))
+    except (AttributeError, ValueError):
+        return False
+    return hmac.compare_digest(expected, actual)
+
+
+def calling_user(payload):
+    """The account that asked. Under pkexec that is PKEXEC_UID, which the caller cannot
+    fake; a direct run (tests, or an administrator with sudo) may name the user."""
+    uid = os.environ.get("PKEXEC_UID")
+    if uid is not None:
+        return pwd.getpwuid(int(uid)).pw_name
+    if ROOT and os.environ.get("SUDO_USER") and not payload.get("user"):
+        return os.environ["SUDO_USER"]
+    user = payload.get("user") or pwd.getpwuid(os.getuid()).pw_name
+    pwd.getpwnam(user)  # must be a real account
+    return user
+
+
+def wrong_pin():
+    time.sleep(2)  # slows down guessing
+    answer(False, "That parent PIN is not right.", 1)
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ("set", "override"):
+        answer(False, "Usage: studysync-lockctl set|override < payload.json", 2)
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        answer(False, "The request was not valid JSON.", 2)
+    pin = str(payload.get("pin") or "")
+    if len(pin) < 4:
+        answer(False, "The PIN needs at least 4 characters.", 1)
+    try:
+        user = calling_user(payload)
+    except (KeyError, ValueError):
+        answer(False, "Unknown account.", 1)
+
+    lock = read_json(LOCK, None)
+    if sys.argv[1] == "set":
+        if lock and lock.get("pinHash"):
+            if not verify_pin(pin, lock["pinHash"]):
+                wrong_pin()
+            new_pin = str(payload.get("newPin") or "")
+            pin_hash = hash_pin(new_pin) if len(new_pin) >= 4 else lock["pinHash"]
+            students = list(lock.get("students") or [])
+        else:
+            pin_hash, students = hash_pin(pin), []
+        minutes = min(720, max(5, int(payload.get("minutes") or (lock or {}).get("minutes") or 60)))
+        if user not in students:
+            students.append(user)
+        write_json(LOCK, {"pinHash": pin_hash, "minutes": minutes, "students": students})
+        answer(True, f"Study lock saved for {user}.")
+
+    # override
+    if not lock or not lock.get("pinHash"):
+        answer(False, "This computer has no study lock yet.", 1)
+    if not verify_pin(pin, lock["pinHash"]):
+        wrong_pin()
+    overrides = read_json(OVERRIDE, {})
+    overrides[user] = datetime.date.today().isoformat()
+    write_json(OVERRIDE, overrides)
+    answer(True, "Lock ended for today.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except PermissionError:
+        answer(False, "Not allowed to save the study lock. Run StudySync from the installed app.", 1)

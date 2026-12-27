@@ -45,7 +45,7 @@ contextBridge.exposeInMainWorld("studyLock", {
   verifyOverride: (code) => ipcRenderer.invoke("lock:verify-override", code),
 
   /** Released after a verified parent code; main drops the kiosk window. */
-  releaseLock: (reason) => ipcRenderer.send("lock:release", reason),
+  releaseLock: (reason, code) => ipcRenderer.send("lock:release", reason, code),
 
   /** Main tells the page the lock turned on or off, for in-page messaging. */
   onLockChange: (handler) => {

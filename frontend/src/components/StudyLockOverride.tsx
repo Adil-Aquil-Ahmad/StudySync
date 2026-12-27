@@ -103,7 +103,7 @@ export default function StudyLockOverride() {
   function approve() {
     // Only release the screen when the code was asked for to unlock it; approving a
     // logout must not quietly unlock the machine as a side effect.
-    if (reason === "unlock") window.studyLock?.releaseLock("parent code");
+    if (reason === "unlock") window.studyLock?.releaseLock("parent code", code);
     resolverRef.current?.(true);
     resolverRef.current = null;
     setOpen(false);
