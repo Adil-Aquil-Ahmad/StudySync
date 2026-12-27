@@ -85,7 +85,9 @@
         "libatspi2.0-0",
         "libuuid1",
         "libsecret-1-0",
-        "procps"
+        "procps",
+        "tesseract-ocr",
+        "tesseract-ocr-eng"
       ]
     }
   },

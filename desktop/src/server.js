@@ -4,6 +4,7 @@ const net = require("node:net");
 const path = require("node:path");
 const http = require("node:http");
 const { app } = require("electron");
+const { keyEnvironment } = require("./keys");
 
 /**
  * Runs the local StudySync server (backend + SQLite) that the Lite and Nemotron builds
@@ -13,16 +14,32 @@ const { app } = require("electron");
 
 let child = null;
 
-function freePort() {
+function tryPort(port) {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.unref();
     probe.on("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
+    probe.listen(port, "127.0.0.1", () => {
+      const { port: chosen } = probe.address();
+      probe.close(() => resolve(chosen));
     });
   });
+}
+
+/**
+ * The same port every time when it is free. The page's address includes the port, and
+ * the browser keeps the student's sign-in per address: a new port on every start meant
+ * signing in again after every restart.
+ */
+async function freePort(preferred) {
+  if (preferred) {
+    try {
+      return await tryPort(preferred);
+    } catch {
+      /* taken by something else: fall back to any free port */
+    }
+  }
+  return tryPort(0);
 }
 
 function serverCommand() {
@@ -67,9 +84,7 @@ function waitForHealth(port, timeoutMs = 60_000) {
 /** AI settings from the setup wizard, passed to the server as environment variables. */
 function aiEnvironment(config) {
   const env = {
-    GEMINI_API_KEY: config.geminiKey || "",
-    GEMINI_API_KEY_2: "",
-    GROQ_API_KEY: config.groqKey || "",
+    ...keyEnvironment(config),
     LOCAL_LLM_BASE_URL: "",
     PREFER_LOCAL_LLM: "false",
   };
@@ -83,7 +98,7 @@ function aiEnvironment(config) {
 
 async function startServer(config, log = () => {}) {
   if (child) throw new Error("Server already running.");
-  const port = await freePort();
+  const port = await freePort(config.port);
   const dataRoot = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataRoot, { recursive: true });
   const dbPath = path.join(dataRoot, "studysync.db").replace(/\\/g, "/");
@@ -112,23 +127,35 @@ async function startServer(config, log = () => {}) {
   });
   child.stdout.on("data", (chunk) => log(String(chunk)));
   child.stderr.on("data", (chunk) => log(String(chunk)));
+  const started = child;
   child.on("exit", (code) => {
     log(`[studysync] server exited with code ${code}\n`);
-    child = null;
+    if (child === started) child = null;
   });
 
   await waitForHealth(port);
   return `http://127.0.0.1:${port}`;
 }
 
+/** Stop the server. Resolves once it has exited (or after a few seconds regardless),
+ *  so a restart can take the same port again. */
 function stopServer() {
-  if (!child) return;
-  try {
-    child.kill();
-  } catch {
-    /* already gone */
-  }
+  const running = child;
+  if (!running) return Promise.resolve();
   child = null;
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 5000);
+    running.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      running.kill();
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
 }
 
 module.exports = { startServer, stopServer, aiEnvironment };

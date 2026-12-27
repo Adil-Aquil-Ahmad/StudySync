@@ -27,7 +27,7 @@ from app.services.answer_grading_service import grade_pending_responses
 from app.services.llm_service import get_llm_service
 from app.core.config import get_settings
 from app.services.difficulty_service import plan_for_topic
-from app.services import rag_service
+from app.services import question_bank_service, rag_service
 from app.services.audience import describe_audience
 from app.services.quiz_generation_service import generate_quiz_questions
 from app.services.topic_progress_service import mark_topic_in_progress_if_new
@@ -56,20 +56,29 @@ def generate_quiz(
     plan = plan_for_topic(db, current.id, topic.id, topic.title, get_settings().quiz_question_count)
 
     llm = get_llm_service()
+    material = rag_service.material_for_topic(db, current.id, topic)
+    reason = plan.reason
     try:
         generated = generate_quiz_questions(
             llm,
             topic.title,
             topic.description or "",
             plan.slots(),
-            content=rag_service.material_for_topic(db, current.id, topic),
+            content=material,
             audience=describe_audience(db, current.id, subject),
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Quiz generation is temporarily unavailable: {exc}",
-        ) from exc
+        # No working AI key: build it from the question bank instead of failing.
+        try:
+            generated = question_bank_service.backup_quiz(
+                db, [topic], len(plan.slots()), materials={topic.id: material}
+            )
+        except ValueError as backup_error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Quiz generation is temporarily unavailable: {exc}. {backup_error}",
+            ) from exc
+        reason = question_bank_service.BACKUP_NOTE
 
     quiz = Quiz(
         subject_id=topic.subject_id,
@@ -77,7 +86,7 @@ def generate_quiz(
         title=f"{topic.title} Quiz",
         difficulty_band=plan.band,
         target_mix=plan.mix,
-        difficulty_reason=plan.reason,
+        difficulty_reason=reason,
     )
     db.add(quiz)
     db.flush()

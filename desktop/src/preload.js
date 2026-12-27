@@ -52,3 +52,11 @@ contextBridge.exposeInMainWorld("studyLock", {
     ipcRenderer.on("lock:changed", (_event, locked) => handler(locked));
   },
 });
+
+/** The machine's AI keys, for the Settings page. Keys come back masked; saving needs
+ *  the parent PIN. */
+contextBridge.exposeInMainWorld("desktopKeys", {
+  list: () => ipcRenderer.invoke("keys:list"),
+  check: (provider, key) => ipcRenderer.invoke("keys:check", provider, key),
+  save: (payload) => ipcRenderer.invoke("keys:save", payload),
+});

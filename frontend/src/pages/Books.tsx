@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import KnowledgeMapPanel from "../components/KnowledgeMapPanel";
 import { BookOpen, FileText, Loader2, Trash2, Upload } from "lucide-react";
 import ChapterReader from "../components/ChapterReader";
+import QuestionBankPanel from "../components/QuestionBankPanel";
+import { describeImport, importBankUrl } from "../api/questionBank";
 import {
   confirmBook,
   deleteBook,
@@ -38,6 +40,8 @@ export default function Books() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  // Optional extra-questions site for the book, imported right after it is saved.
+  const [bankUrl, setBankUrl] = useState("");
   // Deleting a book throws away its quizzes and attempts too, so it asks first.
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
 
@@ -73,6 +77,14 @@ export default function Books() {
       setNotice(`Saved ${result.chapters_created} chapters.`);
       if (draftFile) contentMutation.mutate({ bookId: result.book_id, file: draftFile });
       setDraftFile(null);
+      if (bankUrl.trim()) {
+        const url = bankUrl.trim();
+        setBankUrl("");
+        importBankUrl(result.book_id, url)
+          .then((results) => setNotice(`Saved ${result.chapters_created} chapters. Question bank: ${describeImport(results)}`))
+          .catch((e) => setErrorMessage(errorDetail(e, "The book is saved, but its question bank could not be imported.")))
+          .finally(() => queryClient.invalidateQueries({ queryKey: ["question-bank", result.book_id] }));
+      }
       queryClient.invalidateQueries({ queryKey: ["books"] });
       queryClient.invalidateQueries({ queryKey: ["syllabus", "me"] });
       queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
@@ -260,6 +272,21 @@ export default function Books() {
             ))}
           </ul>
 
+          <label className="mb-4 block text-xs font-medium text-slate-600">
+            Question bank website (optional)
+            <input
+              type="url"
+              value={bankUrl}
+              onChange={(e) => setBankUrl(e.target.value)}
+              placeholder="e.g. https://www.learncbse.in/extra-questions-for-class-6-science/"
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+            <span className="mt-1 block font-normal text-slate-500">
+              A page of extra questions, or one listing every chapter. These are the backup questions used when the AI
+              keys run out. You can add more later.
+            </span>
+          </label>
+
           <div className="flex gap-2">
             <button
               type="button"
@@ -409,6 +436,8 @@ export default function Books() {
           </ul>
         </section>
       )}
+
+      {book && <QuestionBankPanel book={book} />}
 
       {/* ---------- chapter pages (real PDF, diagrams intact) ---------- */}
       {openChapter && selectedBookId !== null && (

@@ -14,6 +14,8 @@ const { app, safeStorage } = require("electron");
 
 const FILE = () => path.join(app.getPath("userData"), "studysync-config.json");
 const SECRET_FIELDS = ["geminiKey", "groqKey"];
+// Any number of keys per provider; each one is encrypted on its own.
+const SECRET_LISTS = ["geminiKeys", "groqKeys"];
 
 function encrypt(value) {
   if (!value) return "";
@@ -39,12 +41,26 @@ function load() {
   }
   const config = { ...stored };
   for (const field of SECRET_FIELDS) config[field] = decrypt(stored[field]);
+  for (const field of SECRET_LISTS) {
+    config[field] = Array.isArray(stored[field]) ? stored[field].map(decrypt).filter(Boolean) : [];
+  }
+  // Configs from before multiple keys: fold the single keys into the lists.
+  const { keyLists } = require("./keys");
+  const lists = keyLists(config);
+  config.geminiKeys = lists.gemini;
+  config.groqKeys = lists.groq;
+  delete config.geminiKey;
+  delete config.groqKey;
   return config;
 }
 
 function save(config) {
   const stored = { ...config };
-  for (const field of SECRET_FIELDS) stored[field] = encrypt(config[field]);
+  for (const field of SECRET_FIELDS) {
+    if (config[field]) stored[field] = encrypt(config[field]);
+    else delete stored[field];
+  }
+  for (const field of SECRET_LISTS) stored[field] = (config[field] || []).map(encrypt);
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
   fs.writeFileSync(FILE(), JSON.stringify(stored, null, 2), { mode: 0o600 });
 }

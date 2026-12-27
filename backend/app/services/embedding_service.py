@@ -141,8 +141,11 @@ def _build_embedder() -> Embedder | None:
     if use_local and settings.local_llm_base_url:
         return LocalEmbedder(settings.local_llm_base_url, settings.embedding_model or DEFAULT_LOCAL_MODEL)
 
-    if choice in ("auto", "gemini") and settings.gemini_api_key:
-        return GeminiEmbedder(settings.gemini_api_key, settings.embedding_model or DEFAULT_GEMINI_MODEL)
+    from app.services.llm_service import split_keys
+
+    gemini_keys = split_keys(settings.gemini_api_key, settings.gemini_api_keys)
+    if choice in ("auto", "gemini") and gemini_keys:
+        return GeminiEmbedder(gemini_keys[0], settings.embedding_model or DEFAULT_GEMINI_MODEL)
     return None
 
 

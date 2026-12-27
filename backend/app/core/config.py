@@ -29,6 +29,10 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
+    # Any number of extra keys, comma-separated. Free keys run out daily, so the app
+    # moves on to the next key (then the next provider) instead of switching AI off.
+    gemini_api_keys: str = ""
+    groq_api_keys: str = ""
 
     youtube_api_key: str = ""
 

@@ -1,6 +1,7 @@
 import { Settings as SettingsIcon, Sparkles } from "lucide-react";
 import { useOnboardingTour } from "../contexts/OnboardingTourContext";
 import StudyLockSettings from "../components/StudyLockSettings";
+import AiKeysSettings from "../components/AiKeysSettings";
 
 export default function Settings() {
   const tour = useOnboardingTour();
@@ -32,6 +33,8 @@ export default function Settings() {
           </button>
         </div>
       </div>
+
+      <AiKeysSettings />
 
       <StudyLockSettings />
     </div>

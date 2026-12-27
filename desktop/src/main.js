@@ -5,6 +5,7 @@ const os = require("node:os");
 const { verifyOverrideCode } = require("./override");
 const machineConfig = require("./config");
 const { startServer, stopServer } = require("./server");
+const aiKeys = require("./keys");
 
 /**
  * Development: `npm run dev` sets STUDYSYNC_URL to the Vite server and the shell just
@@ -386,9 +387,20 @@ app.on("will-quit", () => {
 
 /** Start the local server and open the app. If the server cannot start, say so and do
  *  not lock - a machine must never be held by an app that is not working. */
+/** Start the server and keep its port for next time (see freePort). */
+async function startLocalServer() {
+  const url = await startServer(config, (line) => process.stdout.write(line));
+  const port = Number(new URL(url).port);
+  if (port && config.port !== port) {
+    config = { ...config, port };
+    machineConfig.save(config);
+  }
+  return url;
+}
+
 async function boot() {
   try {
-    const url = await startServer(config, (line) => process.stdout.write(line));
+    const url = await startLocalServer();
     createWindow(url);
     startPolling();
   } catch (error) {
@@ -426,7 +438,9 @@ ipcMain.handle("setup:system-info", () => {
 });
 
 /** Ask the provider whether a key works. The key goes only to that provider. */
-ipcMain.handle("setup:check-key", async (_event, provider, key) => {
+ipcMain.handle("setup:check-key", (_event, provider, key) => checkKey(provider, key));
+
+async function checkKey(provider, key) {
   try {
     const response = provider === "gemini"
       ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`)
@@ -435,18 +449,19 @@ ipcMain.handle("setup:check-key", async (_event, provider, key) => {
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       return { ok: false, message: "That key was rejected. Check it was copied in full." };
     }
+    if (response.status === 429) return { ok: true, message: "Key is valid, but its free limit is used up for today." };
     return { ok: false, message: `The provider answered ${response.status}. Try again shortly.` };
   } catch {
     return { ok: false, message: "Could not reach the provider. Check the internet connection." };
   }
-});
+}
 
 ipcMain.handle("setup:finish", async (_event, payload) => {
   const next = {
     setupDone: true,
     build: payload.build === "nemotron" ? "nemotron" : "lite",
-    geminiKey: payload.geminiKey || "",
-    groqKey: payload.groqKey || "",
+    geminiKeys: aiKeys.keyLists({ geminiKeys: payload.geminiKeys, geminiKey: payload.geminiKey }).gemini,
+    groqKeys: aiKeys.keyLists({ groqKeys: payload.groqKeys, groqKey: payload.groqKey }).groq,
     minutes: Math.min(720, Math.max(5, Number(payload.minutes) || 60)),
     pinHash: machineConfig.hashPin(payload.pin),
     jwtSecret: crypto.randomBytes(32).toString("hex"),
@@ -454,7 +469,7 @@ ipcMain.handle("setup:finish", async (_event, payload) => {
   machineConfig.save(next);
   config = next;
   try {
-    const url = await startServer(config, (line) => process.stdout.write(line));
+    const url = await startLocalServer();
     createWindow(url);
     startPolling();
     if (setupWindow) setupWindow.close();
@@ -462,4 +477,49 @@ ipcMain.handle("setup:finish", async (_event, payload) => {
   } catch (error) {
     return { ok: false, message: `StudySync could not start: ${error.message}` };
   }
+});
+
+
+// ---------------------------------------------------------------- AI keys (Settings page)
+
+/** Masked keys only: the page can tell keys apart but never read one back. */
+ipcMain.handle("keys:list", () => ({ ...aiKeys.publicKeys(config), build: config.build || "lite" }));
+
+ipcMain.handle("keys:check", (_event, provider, key) =>
+  aiKeys.PROVIDERS.includes(provider) ? checkKey(provider, String(key || "").trim()) : { ok: false, message: "Unknown provider." },
+);
+
+/**
+ * Change the keys. Needs the parent PIN, because removing the keys is otherwise a way to
+ * make the AI parts stop working. The server reads keys only at start, so it restarts
+ * on the same port and the page reloads, which keeps the student signed in.
+ */
+ipcMain.handle("keys:save", async (_event, payload) => {
+  if (!config.setupDone) return { ok: false, message: "Finish setup first." };
+  if (!machineConfig.verifyPin(String(payload?.pin ?? ""), config.pinHash)) {
+    return { ok: false, message: "That parent PIN is not right." };
+  }
+  const next = aiKeys.applyEdits(config, payload);
+  if ((config.build || "lite") === "lite" && next.gemini.length + next.groq.length === 0) {
+    return { ok: false, message: "Keep at least one key: without one the AI parts cannot work." };
+  }
+  config = { ...config, geminiKeys: next.gemini, groqKeys: next.groq };
+  delete config.geminiKey;
+  delete config.groqKey;
+  machineConfig.save(config);
+
+  setTimeout(async () => {
+    try {
+      await stopServer();
+      const url = await startLocalServer();
+      if (mainWindow) mainWindow.loadURL(url);
+      appUrl = url;
+    } catch (error) {
+      dialog.showErrorBox("StudySync could not restart", String(error && error.message ? error.message : error));
+    }
+  }, 400);
+  return {
+    ok: true,
+    message: `Saved ${next.gemini.length} Gemini and ${next.groq.length} Groq key${next.groq.length === 1 ? "" : "s"}. Restarting…`,
+  };
 });

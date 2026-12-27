@@ -79,3 +79,29 @@ def read_image(image_bytes: bytes, suffix: str = ".png") -> OcrResult:
             return OcrResult(available=False, error=str(exc))
 
     return OcrResult(available=True, text=text.strip(), confidence=_mean_confidence(tsv))
+
+
+# Full printed pages: let Tesseract find the columns and blocks itself.
+PSM_AUTO_PAGE = "3"
+
+
+def read_page_text(image_bytes: bytes, suffix: str = ".png", timeout: int = 180) -> str:
+    """Plain text of one printed page, for scanned books. Empty when unreadable.
+
+    One Tesseract run per page (no confidence pass), single-threaded so the caller can
+    read several pages at once without the processes fighting over the cores."""
+    if not is_available():
+        return ""
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / f"page{suffix}"
+        source.write_bytes(image_bytes)
+        try:
+            return subprocess.run(
+                ["tesseract", str(source), "stdout", "--psm", PSM_AUTO_PAGE],
+                capture_output=True, text=True, timeout=timeout, check=True,
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            ).stdout
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError):
+            return ""

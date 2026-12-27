@@ -221,15 +221,16 @@ class GeminiProvider(LLMService):
 
 
 class GroqProvider(LLMService):
-    def __init__(self) -> None:
+    def __init__(self, api_key: str | None = None) -> None:
         from app.core.config import get_settings
 
         self._settings = get_settings()
+        self._api_key = api_key if api_key is not None else self._settings.groq_api_key
 
     def _require_api_key(self) -> str:
-        if not self._settings.groq_api_key:
+        if not self._api_key:
             raise RuntimeError("GROQ_API_KEY is not configured. Set it in backend/.env to enable the Groq fallback.")
-        return self._settings.groq_api_key
+        return self._api_key
 
     def _chat_completion(
         self, messages: list[dict[str, str]], temperature: float | None = None
@@ -320,6 +321,9 @@ class FailoverLLMService(LLMService):
 def _resolve_active_provider_name(service: LLMService) -> str:
     current = service
     name = "unknown"
+    if isinstance(current, ChainLLMService):
+        # "gemini-2" is still Gemini for the analytics dashboard.
+        return current.active_name.rsplit("-", 1)[0]
     while isinstance(current, FailoverLLMService):
         name = current._active
         current = current._providers[current._active]
@@ -390,50 +394,92 @@ class LoggingLLMService(LLMService):
         return self._timed_call("extract_document", lambda: self._inner.extract_document(prompt, file_bytes, mime_type))
 
 
+class ChainLLMService(LLMService):
+    """Any number of providers, tried in order until one answers.
+
+    Free keys run out daily, so a student may add several Gemini and Groq keys. The
+    chain remembers which provider answered last and starts there next time, so an
+    exhausted key costs one failed call, not one per request. Providers signal quota,
+    timeout and configuration failures with RuntimeError; anything else is a bug and
+    propagates unchanged.
+    """
+
+    def __init__(self, providers: list[tuple[str, LLMService]]):
+        if not providers:
+            raise ValueError("ChainLLMService needs at least one provider")
+        self._providers = providers
+        self._active = 0
+
+    @property
+    def active_name(self) -> str:
+        return self._providers[self._active][0]
+
+    @property
+    def names(self) -> list[str]:
+        return [name for name, _ in self._providers]
+
+    def _call(self, method_name: str, *args, **kwargs):
+        errors: list[str] = []
+        count = len(self._providers)
+        for step in range(count):
+            index = (self._active + step) % count
+            name, provider = self._providers[index]
+            try:
+                result = getattr(provider, method_name)(*args, **kwargs)
+            except RuntimeError as exc:
+                errors.append(f"{name}: {exc}")
+                continue
+            self._active = index
+            return result
+        raise RuntimeError("Every AI key failed - " + " | ".join(errors))
+
+    def generate(self, prompt: str, context: str, temperature: float | None = None) -> str:
+        return self._call("generate", prompt, context, temperature)
+
+    def chat(self, messages: list[dict[str, str]], context: str) -> str:
+        return self._call("chat", messages, context)
+
+    def evaluate_answer(self, question: str, student_answer: str) -> dict:
+        return self._call("evaluate_answer", question, student_answer)
+
+    def extract_document(self, prompt: str, file_bytes: bytes, mime_type: str) -> str:
+        return self._call("extract_document", prompt, file_bytes, mime_type)
+
+
+def split_keys(*values: str) -> list[str]:
+    """Keys from single and comma-separated settings, in order, without repeats."""
+    keys: list[str] = []
+    for value in values:
+        for key in (value or "").replace("\n", ",").split(","):
+            key = key.strip()
+            if key and key not in keys:
+                keys.append(key)
+    return keys
+
+
 def _build_llm_service() -> LLMService:
     from app.core.config import get_settings
 
     settings = get_settings()
 
+    gemini_keys = split_keys(
+        settings.gemini_api_key, settings.gemini_api_key_2, settings.gemini_api_key_3, settings.gemini_api_keys
+    )
+    groq_keys = split_keys(settings.groq_api_key, settings.groq_api_keys)
+    cloud: list[tuple[str, LLMService]] = [
+        (f"gemini-{i}", GeminiProvider(api_key=key)) for i, key in enumerate(gemini_keys, start=1)
+    ] + [(f"groq-{i}", GroqProvider(api_key=key)) for i, key in enumerate(groq_keys, start=1)]
+
     # A configured local model comes first: the offline build must never depend on
     # a network call. Cloud providers remain as failover when they are configured.
-    local: LLMService | None = None
     if settings.local_llm_base_url:
         from app.services.local_llm_provider import LocalLLMProvider
 
-        local = LocalLLMProvider()
-
-    gemini_keys = [
-        ("gemini-1", settings.gemini_api_key),
-        ("gemini-2", settings.gemini_api_key_2),
-        ("gemini-3", settings.gemini_api_key_3),
-    ]
-    active_geminis = [(name, GeminiProvider(api_key=key)) for name, key in gemini_keys if key]
-
-    gemini_provider: LLMService | None = None
-    gemini_chain_name = ""
-    if active_geminis:
-        gemini_chain_name, gemini_provider = active_geminis[0]
-        for name, provider in active_geminis[1:]:
-            gemini_provider = FailoverLLMService(gemini_provider, provider, gemini_chain_name, name)
-            gemini_chain_name = f"{gemini_chain_name}+{name}"
-
-    if local is not None and settings.prefer_local_llm:
-        cloud = None
-        if gemini_provider is not None and settings.groq_api_key:
-            cloud = FailoverLLMService(gemini_provider, GroqProvider(), gemini_chain_name, "groq")
-        elif gemini_provider is not None:
-            cloud = gemini_provider
-        elif settings.groq_api_key:
-            cloud = GroqProvider()
-        return FailoverLLMService(local, cloud, "local", "cloud") if cloud else local
-
-    if gemini_provider is not None and settings.groq_api_key:
-        return FailoverLLMService(gemini_provider, GroqProvider(), gemini_chain_name, "groq")
-    if gemini_provider is not None:
-        return gemini_provider
-    if settings.groq_api_key:
-        return GroqProvider()
+        local = ("local", LocalLLMProvider())
+        providers = [local, *cloud] if settings.prefer_local_llm else [*cloud, local]
+        return ChainLLMService(providers)
+    if cloud:
+        return ChainLLMService(cloud)
     return AnthropicProvider()
 
 

@@ -18,8 +18,10 @@ from app.models.question_paper import QuestionPaper, PastPaperQuestion
 from app.models.llm_call_log import LLMCallLog
 from app.models.document_chunk import DocumentChunk
 from app.models.knowledge_concept import KnowledgeConcept
+from app.models.bank_question import BankQuestion
 
 __all__ = [
+    "BankQuestion",
     "PaperQuestionMark",
     "PaperSubmission",
     "PaperSubmissionImage",

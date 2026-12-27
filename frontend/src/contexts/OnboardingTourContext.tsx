@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { isAuthenticated } from "../hooks/useAuth";
 
 export interface TourStep {
   id: string;
@@ -85,6 +86,9 @@ export const TOUR_STEPS: TourStep[] = [
   },
 ];
 
+/** Pages only a signed-out visitor sees. */
+const GUEST_ROUTES = new Set(["/", "/login", "/signup"]);
+
 type TourStatus = "not_started" | "active" | "completed" | "skipped";
 
 interface StoredState {
@@ -135,7 +139,14 @@ export function OnboardingTourProvider({ children }: { children: ReactNode }) {
     saveState(state);
   }, [state]);
 
-  function goToIndex(index: number) {
+  function goToIndex(index: number, direction: 1 | -1 = 1) {
+    // Signed in, the sign-up steps are skipped: the tour must not walk a student out
+    // to the sign-up page, where another account could be used without logging out.
+    if (isAuthenticated()) {
+      while (index >= 0 && index < TOUR_STEPS.length && GUEST_ROUTES.has(TOUR_STEPS[index].route)) {
+        index += direction;
+      }
+    }
     if (index < 0) return;
     if (index >= TOUR_STEPS.length) {
       setState({ status: "completed", stepIndex: 0 });
@@ -155,11 +166,13 @@ export function OnboardingTourProvider({ children }: { children: ReactNode }) {
     status: state.status,
     isActive,
     currentStep,
-    isFirstStep: state.stepIndex === 0,
+    isFirstStep:
+      state.stepIndex === 0 ||
+      (isAuthenticated() && TOUR_STEPS.slice(0, state.stepIndex).every((s) => GUEST_ROUTES.has(s.route))),
     isLastStep: state.stepIndex === TOUR_STEPS.length - 1,
     start: () => goToIndex(0),
     next: () => goToIndex(state.stepIndex + 1),
-    back: () => goToIndex(state.stepIndex - 1),
+    back: () => goToIndex(state.stepIndex - 1, -1),
     skip: () => setState({ status: "skipped", stepIndex: 0 }),
   };
 

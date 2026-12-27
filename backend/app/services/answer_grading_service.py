@@ -67,7 +67,13 @@ def grade_pending_responses(attempt_id: int) -> None:
             try:
                 result = grade_short_answer(llm, question.text, question.correct_answer, response.student_answer)
             except Exception:
-                continue
+                # No working AI key. Mark against the answer key's key words rather than
+                # leaving the answer pending, which would also hold up the daily lock.
+                from app.services.question_bank_service import keyword_mark
+
+                if not question.correct_answer:
+                    continue
+                result = {"awarded_fraction": keyword_mark(question.correct_answer, response.student_answer or "")}
             response.awarded_fraction = result["awarded_fraction"]
             response.is_correct = result["awarded_fraction"] >= 1.0
             response.pending_review = False

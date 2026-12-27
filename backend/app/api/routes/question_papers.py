@@ -210,10 +210,11 @@ def generate_paper(
                 llm, subject, payload.paper_type, blueprint, selected_topics, audience=audience, materials=materials
             )
         except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Paper generation is temporarily unavailable: {exc}",
-            ) from exc
+            parsed = _backup_paper(
+                db, subject, payload.paper_type, selected_topics, materials, exc,
+                scheme=[(entry.marks, entry.count) for entry in blueprint.scheme],
+                total_marks=blueprint.total_marks,
+            )
         # The student stated the duration in the blueprint, so it is authoritative.
         if blueprint.duration_minutes:
             parsed.duration_minutes = blueprint.duration_minutes
@@ -246,12 +247,30 @@ def generate_paper(
             llm, subject, payload.paper_type, past_papers, selected_topics, audience=audience, materials=materials
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Paper generation is temporarily unavailable: {exc}",
-        ) from exc
+        totals = [p.total_marks for p in past_papers if p.total_marks]
+        parsed = _backup_paper(
+            db, subject, payload.paper_type, selected_topics, materials, exc,
+            total_marks=round(sum(totals) / len(totals)) if totals else None,
+        )
 
     return _save_paper(db, subject.id, payload.paper_type, "generated", parsed, selected_topics)
+
+
+def _backup_paper(db, subject, paper_type, topics, materials, ai_error, scheme=None, total_marks=None):
+    """No working AI key: build the paper from the chapters' question banks."""
+    from app.services import question_bank_service
+    from app.services.question_paper_service import PAPER_TYPE_LABELS
+
+    try:
+        return question_bank_service.backup_paper(
+            db, topics, f"{PAPER_TYPE_LABELS.get(paper_type, 'Practice')} - {subject.name}",
+            scheme=scheme, total_marks=total_marks, materials=materials,
+        )
+    except ValueError as backup_error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Paper generation is temporarily unavailable: {ai_error}. {backup_error}",
+        ) from ai_error
 
 
 @router.get("/{paper_id}", response_model=QuestionPaperDetail)

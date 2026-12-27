@@ -40,6 +40,16 @@ describe("OnboardingTourContext", () => {
     expect(screen.getByText("step: none")).toBeInTheDocument();
   });
 
+  it("a signed-in replay skips the sign-up steps and cannot step back to them", () => {
+    localStorage.setItem("access_token", "signed-in");
+    renderHarness("/settings");
+    fireEvent.click(screen.getByText("start"));
+    const firstInApp = TOUR_STEPS.find((s) => s.route !== "/signup")!;
+    expect(screen.getByText(`step: ${firstInApp.id}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("back"));
+    expect(screen.getByText(`step: ${firstInApp.id}`)).toBeInTheDocument();
+  });
+
   it("start() activates the tour at the first step", () => {
     renderHarness();
     fireEvent.click(screen.getByText("start"));

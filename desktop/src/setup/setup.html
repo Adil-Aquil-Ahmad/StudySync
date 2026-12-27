@@ -26,6 +26,9 @@
   .primary:disabled { opacity:.6; cursor:default; }
   .hint { color:var(--muted); font-size:13px; margin:0; }
   .status { font-size:13px; min-height:1.2em; margin:2px 0 0; }
+  h3.provider { font-size:14px; margin:14px 0 0; }
+  button.add { background:none; color:#4f46e5; padding:4px 0; font-weight:600; }
+  button.remove { background:none; color:#94a3b8; padding:6px 8px; font-size:18px; line-height:1; }
   .ok { color:var(--ok); } .bad { color:var(--bad); }
   .hidden { display:none; }
 </style>
@@ -51,12 +54,13 @@
   <section>
     <h2>2. AI keys</h2>
     <p class="hint" id="keys-hint">Add at least one. Both are free: a Gemini key from aistudio.google.com/apikey, a Groq key from console.groq.com/keys.</p>
-    <div class="row"><input id="gemini" type="password" placeholder="Google Gemini API key" autocomplete="off" />
-      <button class="secondary" data-check="gemini">Check</button></div>
-    <p class="status" id="gemini-status"></p>
-    <div class="row"><input id="groq" type="password" placeholder="Groq API key (backup)" autocomplete="off" />
-      <button class="secondary" data-check="groq">Check</button></div>
-    <p class="status" id="groq-status"></p>
+    <h3 class="provider">Google Gemini</h3>
+    <div id="gemini-list"></div>
+    <button class="add" type="button" data-add="gemini">+ Add another Gemini key</button>
+    <h3 class="provider">Groq (backup)</h3>
+    <div id="groq-list"></div>
+    <button class="add" type="button" data-add="groq">+ Add another Groq key</button>
+    <p class="hint" style="margin-top:10px">Free keys run out each day. With several, StudySync moves to the next one, and if all of them run out, quizzes come from the book's question bank. Keys can be changed later in Settings.</p>
   </section>
 
   <section>

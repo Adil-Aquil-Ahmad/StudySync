@@ -286,6 +286,7 @@ async def extract_content(
                     topic.content = match.content
                     filled += 1
             db.commit()
+            _bank_book_exercises(db, current.id, book)
             rag_service.refresh_after_upload(db, current.id, background_tasks)
             db.refresh(book)
             return _book_detail(book)
@@ -316,9 +317,22 @@ async def extract_content(
             detail=f"Could not extract any of these chapters. First error - {failures[0]}",
         )
 
+    _bank_book_exercises(db, current.id, book)
     rag_service.refresh_after_upload(db, current.id, background_tasks)
     db.refresh(book)
     return _book_detail(book)
+
+
+def _bank_book_exercises(db: Session, student_id: int, book: Subject) -> None:
+    """File the book's printed exercise questions into its question bank, so quizzes
+    have something to fall back on when no AI key works. Never fails the upload."""
+    from app.services import question_bank_service
+
+    try:
+        question_bank_service.add_book_exercises(db, student_id, list(book.topics))
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 @router.get("", response_model=list[BookSummary])

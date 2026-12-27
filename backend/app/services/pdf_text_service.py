@@ -4,7 +4,11 @@ Most textbooks are "digital" PDFs that already carry a text layer, so their chap
 and content can be read directly - instantly, exactly, and for free. The language
 model is only needed when a PDF is a scan with no text layer at all.
 """
+import hashlib
+import os
 import re
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import pymupdf
 
@@ -34,6 +38,46 @@ def open_document(file_bytes: bytes) -> pymupdf.Document:
 
 def extract_pages(doc: pymupdf.Document) -> list[str]:
     return [page.get_text("text") for page in doc]
+
+
+# Scans are read with Tesseract on this machine, so uploading a scanned book never
+# needs an AI key. 200 dpi is the usual sweet spot for printed text: lower loses small
+# print, higher only costs time.
+OCR_DPI = 200
+_OCR_CACHE: "OrderedDict[str, list[str]]" = OrderedDict()
+_OCR_CACHE_SIZE = 3
+
+
+def _ocr_one(page_png: bytes) -> str:
+    from app.services import ocr_service
+
+    return ocr_service.read_page_text(page_png)
+
+
+def ocr_pages(doc: pymupdf.Document, file_bytes: bytes) -> list[str]:
+    """Text of every page of a scanned PDF, read locally. Empty list when Tesseract
+    is not installed.
+
+    The upload reads a book twice (once for the chapter list, once for the text), so
+    the last few results are kept by file hash rather than reading the scan again."""
+    from app.services import ocr_service
+
+    if not ocr_service.is_available():
+        return []
+    key = hashlib.sha256(file_bytes).hexdigest()
+    if key in _OCR_CACHE:
+        _OCR_CACHE.move_to_end(key)
+        return _OCR_CACHE[key]
+
+    images = [page.get_pixmap(dpi=OCR_DPI, colorspace=pymupdf.csGRAY).tobytes("png") for page in doc]
+    workers = max(1, min(4, (os.cpu_count() or 2)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pages = list(pool.map(_ocr_one, images))
+
+    _OCR_CACHE[key] = pages
+    while len(_OCR_CACHE) > _OCR_CACHE_SIZE:
+        _OCR_CACHE.popitem(last=False)
+    return pages
 
 
 def has_text_layer(pages: list[str]) -> bool:
@@ -219,8 +263,11 @@ def parse_book(file_bytes: bytes) -> tuple[list[ParsedChapter], str]:
     doc = open_document(file_bytes)
     try:
         pages = extract_pages(doc)
-        if not has_text_layer(pages):
-            raise ValueError("This PDF has no text layer - it looks like a scan.")
+        scanned = not has_text_layer(pages)
+        if scanned:
+            pages = ocr_pages(doc, file_bytes)
+            if not has_text_layer(pages):
+                raise ValueError("This PDF has no text layer - it looks like a scan.")
 
         chapters = chapters_from_outline(doc)
         source = "outline"
@@ -231,7 +278,14 @@ def parse_book(file_bytes: bytes) -> tuple[list[ParsedChapter], str]:
             chapters = chapters_from_headings(pages)
             source = "headings"
         if not chapters:
-            raise ValueError("Could not identify any chapters in this PDF.")
+            # One chapter per file is how NCERT publishes its books, and notes rarely
+            # have chapter headings at all. The whole file is then one chapter, named
+            # from the largest text on its first page.
+            title = biggest_text_on_page(doc[0]) if doc.page_count else ""
+            chapters = [ParsedChapter("1", title if _could_be_a_title(title) else "Chapter 1", 0)]
+            source = "whole"
+        if scanned:
+            source = f"ocr-{source}"
 
         # Slice by page order, not chapter number: some books place a chapter out of
         # sequence, and a chapter must still own only the pages up to the next one.

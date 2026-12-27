@@ -176,10 +176,18 @@ def create_daily_quiz(
             audience=describe_audience(db, current.id, subject),
         )
     except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"The daily quiz could not be generated right now: {exc}",
-        ) from exc
+        # The lock must never hang on a dead AI key: fall back to the question bank
+        # and the chapters' own text, which can be marked without AI too.
+        from app.services import question_bank_service
+
+        materials = {t.id: rag_service.material_for_topic(db, current.id, t, budget=budget) for t in topics}
+        try:
+            generated = question_bank_service.backup_quiz(db, topics, len(DAILY_QUIZ_SLOTS), materials=materials)
+        except ValueError as backup_error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"The daily quiz could not be generated right now: {exc}. {backup_error}",
+            ) from exc
 
     quiz = Quiz(subject_id=subject.id, type=DAILY_QUIZ_TYPE, title=title[:255])
     db.add(quiz)
